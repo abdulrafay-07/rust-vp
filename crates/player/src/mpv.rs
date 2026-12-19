@@ -709,6 +709,8 @@ unsafe fn parse_track(entry: &RawNode) -> Option<TrackInfo> {
         }
         // SAFETY: a non-null key is a NUL-terminated string.
         let key = unsafe { CStr::from_ptr(key) }.to_string_lossy();
+        // SAFETY (each `node_*` call below): `value` is a node of the same tree, valid per this
+        // function's contract; the helpers check its `format` before reading any union member.
         match &*key {
             "id" => id = unsafe { node_int(value) },
             "type" => kind = unsafe { node_text(value) },
