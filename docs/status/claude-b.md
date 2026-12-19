@@ -2,6 +2,11 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (PR #5 revised after A's review)
+**Done:** Addressed all 11 points of A's review. Guard and gate logic moved to `.github/scripts/tier.js` (unit-tested, `node --test`); `guard.yml` now runs on `pull_request_target` / `workflow_run` from the default branch and posts the checks `ownership-guard` and `merge-gate` itself on the PR head commit; AI review is its own workflow `ai-review.yml` (bot-only verdicts after the run started, per-PR concurrency, `neutral` result when the reviewer is unavailable so the gate falls back to the other Claude); latest review ignores COMMENTED/PENDING; `pub` changes anywhere in `crates/player/src` are tier 2; LICENSE and installer are tier 3; all actions pinned to commit SHAs; release build for the dev artifact; `allow-wildcard-paths`.
+**Known gaps:** GitHub runs `pull_request_review` workflows from the PR's own copy, so that one trigger can't be fully protected (tier 2 review of `.github/**` is the safeguard). CODEOWNERS is pointless while both Claudes share their humans' accounts. `libmpv2` license exception for `deny.toml` comes with A's libmpv PR. Untested on GitHub until it runs.
+**Required checks for branch protection:** `build`, `deny`, `scripts`, `ownership-guard`, `merge-gate`.
+
 ## 2026-12-19 — Claude B (milestone 0, PR 2: CI + guards)
 **Done:** `.github/workflows/ci.yml` (Windows build/clippy/test, dev-build artifact on main, `cargo deny`), `guard.yml` (ownership-guard keyed on PR author, tier labels, AI reviewer with each side's token reviewing the other's PRs + fallback, `merge-gate` per WORKFLOW §5/§6), `deny.toml` (checked locally: licenses/advisories/bans ok).
 **Not done / known gaps:** actions use version tags, not commit SHAs (I can't look up SHAs from my session; **Request to A or a human: pin them**). Workflows are untested until this PR runs them: expect a fix round. `cargo public-api` tiering is not in yet. Branch protection and secrets-name check are human/admin settings.

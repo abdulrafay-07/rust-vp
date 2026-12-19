@@ -16,3 +16,4 @@ version = 2
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true   # workspace path dependencies (rust-vp -> rust-vp-player)
