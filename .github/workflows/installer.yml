@@ -1,0 +1,45 @@
+# Builds the Windows installer (installer/rust-vp.iss, made with Inno Setup) and uploads it as a
+# workflow artifact (a download that needs a GitHub login; publishing a public release is tier 3).
+name: installer
+on:
+  pull_request:
+    paths: ['installer/**', 'assets/icon/**', '.github/workflows/installer.yml']
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --release --locked -p rust-vp
+      - name: Collect the files the installer packs (app, pinned libmpv, license texts)
+        shell: bash
+        run: |
+          mkdir dist
+          cp target/release/rust-vp.exe dist/
+          # Same pinned, SHA-256-checked libmpv build as in ci.yml (approved by both humans).
+          curl -fsSL -o libmpv.7z "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-12-19-af46702b05/mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z"
+          echo "af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3  libmpv.7z" | sha256sum -c -
+          7z e libmpv.7z libmpv-2.dll -r -odist -y
+          test -f dist/libmpv-2.dll
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path crates/app/Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" installer\rust-vp.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Get-ChildItem installer-out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rust-vp-installer
+          path: installer-out/rust-vp-setup.exe
+          retention-days: 14
