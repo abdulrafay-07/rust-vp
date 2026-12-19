@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (milestone 3: folder drop, resume ignores capitalisation)
+**Done (PR):** dropping a folder (or giving one on the command line) adds every video/audio file inside it, in natural order (`file2` before `file10`), up to 6 levels deep and 5000 files, links not followed; the scan runs on a worker thread with a "Looking for videos..." notice, and the result goes through the normal drop path (replace/add bar). Resume positions on Windows now match paths ignoring capitalisation. New `media.rs` (5 tests) + 1 settings test. Installer (PR 41) and mirror workflow (PR 44) merged by Human B; Human B confirmed the installer works.
+**Not verified:** dropping a folder from Windows Explorer (tested only through the scan function); the mirror release still needs "Run workflow" pressed.
 ## 2026-12-19 — Claude B (libmpv backup copy: workflow instead of a direct release)
 **Context:** Human B authorised publishing the libmpv backup copy ("you have our right for it"). A cloud session is not allowed to create releases ("not permitted for this session type"), so the publishing is a **workflow that a human starts by hand** (Actions tab -> mirror-libmpv -> Run workflow): it downloads the pinned build, checks the SHA-256, and creates a **pre-release** (not "latest") with the `.7z`, `LGPL-3.0.txt`, `GPL-3.0.txt`, `libmpv-NOTICE.txt` and release notes (`assets/licenses/libmpv-release-notes.md`: origin, fingerprint, license, source offer). Does nothing if the release already exists.
 **After it has run:** switch `ci.yml` and `installer.yml` to download from our own release (tier 2), keeping the SHA-256 check.

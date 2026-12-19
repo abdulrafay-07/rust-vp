@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use rust_vp_player::{Player, PlayerError, PlayerEvent, Track, VOLUME_MAX, VOLUME_MIN};
 
+use crate::media;
 use crate::playlist::Playlist;
 use crate::settings::{self, Saver, Settings};
 use crate::window;
@@ -64,6 +65,8 @@ const PREVIOUS_RESTARTS_AFTER: f64 = 3.0;
 /// Percent per volume key press.
 const VOLUME_STEP: f64 = 5.0;
 
+type FolderScan = (Receiver<Vec<PathBuf>>, Vec<PathBuf>, Option<PathBuf>, bool);
+
 pub struct App {
     player: Result<Player, PlayerError>,
     /// Last error to show the user (open failure or `PlayerEvent::Error`).
@@ -97,6 +100,8 @@ pub struct App {
     /// Files just dropped on the window while a playlist exists: waiting for "add or replace?".
     /// (the files, a subtitle file dropped with them).
     pending_drop: Option<(Vec<PathBuf>, Option<PathBuf>)>,
+    /// A folder scan running on a worker thread: result, files dropped with it, subtitle, shift.
+    scan: Option<FolderScan>,
     /// Fullscreen: when the mouse last moved (the controls and the cursor hide after a pause).
     last_pointer_move: Instant,
     last_pointer_pos: Option<egui::Pos2>,
@@ -165,6 +170,7 @@ impl App {
             shown_title: String::new(),
             window_changed_at: None,
             pending_drop: None,
+            scan: None,
             settings,
         };
         app.playlist.set_shuffle(app.settings.shuffle);
@@ -292,27 +298,44 @@ impl App {
         }
     }
 
+    fn poll_scan(&mut self) -> Option<Action> {
+        let (rx, ..) = self.scan.as_ref()?;
+        let found = match rx.try_recv() {
+            Ok(found) => found,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Vec::new(),
+        };
+        let (_, mut files, subtitle, shift) = self.scan.take()?;
+        files.extend(found);
+        if files.is_empty() {
+            self.notice = Some("No video or audio files found in the dropped folder.".to_owned());
+            return None;
+        }
+        self.notice = None;
+        Some(Action::Dropped { files, folders: Vec::new(), subtitle, shift })
+    }
+
     /// Keyboard shortcuts (VLC-like) and dropped files.
     fn input_actions(ctx: &egui::Context) -> Vec<Action> {
         let mut out = Vec::new();
         ctx.input(|i| {
             // Folders cannot be played (and reading one must not happen on this thread); a drop is a
             // few paths the user just chose, so one quick check each is fine.
-            let (subtitles, media): (Vec<PathBuf>, Vec<PathBuf>) = i
+            let (folders, others): (Vec<PathBuf>, Vec<PathBuf>) = i
                 .raw
                 .dropped_files
                 .iter()
                 .map(|f| f.path().to_path_buf())
-                .filter(|p| !p.is_dir())
-                .partition(|p| is_subtitle_file(p));
+                .partition(|p| p.is_dir());
+            let (subtitles, media): (Vec<PathBuf>, Vec<PathBuf>) = others.into_iter().partition(|p| is_subtitle_file(p));
             // A dropped subtitle file belongs to a video, not in the playlist. Dropped together with
             // videos, it goes to the new video, once that has loaded.
-            if media.is_empty() {
+            if media.is_empty() && folders.is_empty() {
                 out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitle));
             } else {
                 // Holding Shift while dropping adds to the playlist instead of replacing it.
                 let subtitle = subtitles.into_iter().next();
-                out.push(Action::Dropped { files: media, subtitle, shift: shift_held(i.modifiers.shift) });
+                out.push(Action::Dropped { files: media, folders, subtitle, shift: shift_held(i.modifiers.shift) });
             }
         });
         if ctx.egui_wants_keyboard_input() {
@@ -367,7 +390,19 @@ impl App {
                 return;
             }
             Action::SubtitleDialog => return self.start_dialog(ctx, DialogKind::Subtitle),
-            Action::Dropped { files, subtitle, shift } => {
+            Action::Dropped { files, folders, subtitle, shift } if !folders.is_empty() => {
+                // Reading folders can take a while: do it off the UI thread.
+                let (tx, rx) = mpsc::channel();
+                let ctx2 = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(media::scan_folders(&folders));
+                    ctx2.request_repaint();
+                });
+                self.scan = Some((rx, files, subtitle, shift));
+                self.notice = Some("Looking for videos in the folder...".to_owned());
+                return;
+            }
+            Action::Dropped { files, subtitle, shift, .. } => {
                 if self.playlist.is_empty() {
                     self.apply(ctx, Action::OpenFiles(files));
                     self.pending_subtitle = subtitle;
@@ -698,6 +733,7 @@ impl eframe::App for App {
 
         let mut pending: Vec<Action> = Self::input_actions(&ctx);
         pending.extend(self.poll_dialog());
+        pending.extend(self.poll_scan());
 
         // Notice bar above the picture, so errors never cover the video.
         let startup_error = self.player.as_ref().err().map(ToString::to_string);

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // no console window in release builds
 //! rust-vp app shell (Claude B). Window + controls bar. Video comes from `rust-vp-player` (Claude A).
+mod media;
 mod playlist;
 mod settings;
 mod ui;
@@ -7,12 +8,13 @@ mod window;
 
 fn main() -> eframe::Result {
     // Files given on the command line (also what "Open with" passes) start playing at once.
-    let files: Vec<std::path::PathBuf> = std::env::args_os()
+    let (folders, mut files): (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) = std::env::args_os()
         .skip(1)
         .filter(|arg| !arg.to_string_lossy().starts_with('-')) // flags such as --help are not files
         .map(std::path::PathBuf::from)
-        .filter(|path| path.is_file()) // nothing to play for folders or paths that do not exist
-        .collect();
+        .filter(|path| path.exists()) // nothing to play for paths that do not exist
+        .partition(|path| path.is_dir());
+    files.extend(media::scan_folders(&folders));
     // Read the settings once, before the window exists: they say where the window was last time.
     let config = settings::config_file();
     let loaded = config.as_deref().map(settings::load);
