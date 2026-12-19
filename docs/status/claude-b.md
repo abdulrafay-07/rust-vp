@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (subtitle menu stays open)
+**Done (PR):** the AI review of PR 50 was right: in egui a click inside a menu closes it, so my "stays open" comment was false. The Subtitles menu now closes only on a click outside it (tracks and "Load subtitle file..." still close it), so Earlier / Later can be pressed several times. Also moved a misplaced doc comment. **Not verified:** how it feels on Windows.
+
 ## 2026-12-19 — Claude B (milestone 3: subtitle delay and size)
 **Done (PR):** Subtitles menu now has "Delay +0.3 s" with Earlier / Later / Reset and "Size 100 %" with Smaller / Bigger / Reset (the menu stays open for repeated clicks); keys G (earlier) and H (later), 0.1 s per step; the delay goes back to 0 when a new file loads (size stays). Uses A's `set_subtitle_delay` / `set_subtitle_scale` (PR 48, approved and merged by me). Steps are rounded to a tenth so they do not drift. 1 test. README lists G/H and the existing speed keys, and the automatic subtitle beside a video. **Not verified:** on Windows with a real video (the size only works for text subtitles such as .srt, not DVD/Blu-ray ones).
 

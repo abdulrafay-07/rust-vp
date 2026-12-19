@@ -65,7 +65,6 @@ pub use crate::media::{SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, is_subtitle_file};
 /// The speeds offered in the Speed menu and stepped through with `[` and `]`.
 pub const SPEEDS: &[f64] = &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
 
-/// The next speed up (`faster`) or down from `current`; stays at the ends.
 /// Subtitle delay step for the menu and the G/H keys, in seconds.
 pub const SUBTITLE_DELAY_STEP: f64 = 0.1;
 /// Subtitle size step for the menu.
@@ -81,6 +80,7 @@ pub fn delay_label(seconds: f64) -> String {
     if seconds.abs() < 0.05 { "0.0 s".to_owned() } else { format!("{seconds:+.1} s") }
 }
 
+/// The next speed up (`faster`) or down from `current`; stays at the ends.
 pub fn step_speed(current: f64, faster: bool) -> f64 {
     let eps = 1e-6;
     if faster {
