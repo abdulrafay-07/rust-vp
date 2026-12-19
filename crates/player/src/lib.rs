@@ -1,9 +1,11 @@
 //! rust-vp-player: the playback engine behind rust-vp.
 //!
 //! This is the public contract from `CONTEXT.md` section 4. Claude B's UI talks to the player
-//! only through [`Player`]. **Milestone 0: this is a stub.** It compiles and keeps the cached
-//! values (volume, speed, mute, pause) so the UI can be built against it, but it plays nothing
-//! yet: [`Player::open`] fails with a clear message until milestone 1 brings libmpv in.
+//! only through [`Player`]. **Milestone 0: playback is still a stub.** [`Player::new`] now loads
+//! `libmpv-2.dll` (from the program's own folder) and starts libmpv, so a missing or wrong DLL is
+//! reported as an error. Beyond that the player keeps the cached values (volume, speed, mute,
+//! pause) so the UI can be built against it, but it plays nothing yet: [`Player::open`] fails
+//! with a clear message until milestone 1.
 //!
 //! Conventions:
 //! - [`PlaybackState::duration`] of `0.0` means "unknown / nothing loaded".
@@ -11,6 +13,8 @@
 //! - Call [`Player::poll_events`] once per frame, **before** reading [`Player::state`].
 
 #![warn(missing_docs)]
+
+mod mpv;
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -118,6 +122,9 @@ impl std::error::Error for PlayerError {}
 /// The video player. Lives on the UI thread only: it is not `Send`.
 pub struct Player {
     state: PlaybackState,
+    // The running libmpv. Not used yet: playback is wired up in milestone 1. `None` only in unit
+    // tests, which have no DLL.
+    _mpv: Option<mpv::Mpv>,
     // Raw pointers are neither `Send` nor `Sync`, which pins the player to the UI thread.
     _ui_thread_only: PhantomData<*const ()>,
 }
@@ -125,17 +132,23 @@ pub struct Player {
 impl Player {
     /// Creates the player. Call once from eframe's app-creation closure.
     ///
-    /// Fails with [`PlayerError::NoGlContext`] if eframe is not using its `glow` renderer.
+    /// Fails with [`PlayerError::NoGlContext`] if eframe is not using its `glow` renderer, and
+    /// with [`PlayerError::LibMpvMissing`] if `libmpv-2.dll` is not next to the program.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, PlayerError> {
         if cc.gl.is_none() {
             return Err(PlayerError::NoGlContext);
         }
-        Ok(Self::with_defaults())
+        let mpv = mpv::Mpv::new(&mpv::dll_next_to_exe()?)?;
+        Ok(Self {
+            _mpv: Some(mpv),
+            ..Self::with_defaults()
+        })
     }
 
     fn with_defaults() -> Self {
         Self {
             state: PlaybackState::default(),
+            _mpv: None,
             _ui_thread_only: PhantomData,
         }
     }
