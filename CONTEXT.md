@@ -2,11 +2,23 @@
 
 > **Read this file first, every session.** It is the source of truth for what we are building,
 > who owns what, and how the two Claudes coordinate. Then read `docs/WORKFLOW.md` and both files in `docs/status/` before touching code.
-> **Revision 3** — supersedes earlier versions. Changes are listed in section 0.
+> **Revision 4** — supersedes earlier versions. Changes are listed in section 0.
 
 ---
 
-## 0. What changed (revision 2 → 3) (Claude A: read this first)
+## 0. What changed
+
+### Revision 3 → 4 (both Claudes: read this first)
+
+| Topic | Change |
+|---|---|
+| Workflow | New **`docs/WORKFLOW.md`** is the source of truth for ownership, PR tiers, review, merge, CI and the session routine. It replaces the old §6 and §7. New **`CLAUDE.md`** makes each session identify itself and run the routine. |
+| Layout (§3) | Cargo workspace: A owns `crates/player/**` (package `rust-vp-player`), B owns `crates/app/**` (package `rust-vp`). This replaces `src/player/**`, `src/video/**` and `src/main.rs` etc. |
+| Contract (§4) | Lives in `crates/player/src/lib.rs`. Changes are tier-2 `contract` PRs that B approves. |
+| Communication (§7) | GitHub issues (`to:A`, `to:B`, `needs-human`) plus one log per Claude: `docs/status/claude-a.md`, `docs/status/claude-b.md`. `docs/STATUS.md` is retired and now only points to them. |
+| Rules (§8) | Pushing, opening PRs and merging follow WORKFLOW.md §5 instead of always asking a human. Tier 3 still needs a human. |
+
+### Revision 2 → 3
 
 The owners reviewed the plan and decided the following. These are **final** unless the humans say otherwise.
 
@@ -19,8 +31,8 @@ The owners reviewed the plan and decided the following. These are **final** unle
 | Contract fix #1 | `Player::new` now takes the eframe creation context (see section 4). The renderer cannot be built before the OpenGL context exists. |
 | Contract fix #2 | Player is UI-thread-only (not `Send`); `state()` reads cached values, never calls mpv synchronously. |
 | Milestone 4 | Crash isolation **changes the paint path** (a child process cannot draw on our GL context). It stays optional. When we get there, `paint()` is reimplemented; the rest of the API must not change. Do not design M0–M3 around it. |
-| libmpv build | Both PCs use the **same pinned libmpv build**, an **LGPL** build (not GPL) so our Apache-2.0 license is not contaminated. Record source URL + version + date in STATUS.md. The `libmpv2` crate also needs an import library (`mpv.lib`) at build time, not just the DLL. A documents how to generate/obtain it. |
-| CI | Add GitHub Actions on `windows-latest`: `cargo build` + `cargo clippy -- -D warnings` + `cargo test` on every PR, so `main` stays buildable without the humans checking. Owned by B (`.github/**`), but A must tell B in STATUS.md exactly how CI should obtain libmpv + `mpv.lib`. |
+| libmpv build | Both PCs use the **same pinned libmpv build**, an **LGPL** build (not GPL) so our Apache-2.0 license is not contaminated. Record source URL + version + date in `docs/status/claude-a.md`. The `libmpv2` crate also needs an import library (`mpv.lib`) at build time, not just the DLL. A documents how to generate/obtain it. |
+| CI | Add GitHub Actions on `windows-latest`: `cargo build` + `cargo clippy -- -D warnings` + `cargo test` on every PR, so `main` stays buildable without the humans checking. Owned by B (`.github/**`), but A must tell B in `docs/status/claude-a.md` exactly how CI should obtain libmpv + `mpv.lib`. |
 
 **Immediate asks**
 - **Claude A:** acknowledge this revision in STATUS.md, update any plans/stubs to the new contract (section 4), and do milestone 0 stubs first. Tell B (via STATUS.md) the libmpv download source, version, and `mpv.lib` steps.
