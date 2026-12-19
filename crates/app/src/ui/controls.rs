@@ -1,19 +1,9 @@
-//! Bottom controls bar. Text labels on purpose: egui's built-in fonts lack the media glyphs (shown as boxes).
-//! Shows the player's real state; buttons stay disabled until milestone 1
-//! (open dialog, drag-and-drop) lets a file be loaded.
+//! Bottom controls bar. Text labels on purpose: egui's built-in fonts lack the media glyphs
+//! (they show as boxes). It shows the player's real state and returns what the user asked for.
 use eframe::egui;
 use rust_vp_player::PlaybackState;
 
-pub struct ControlsState {
-    pub seek: f32,   // 0..=1, fraction of the file; placeholder until seeking is wired
-    pub volume: f32, // 0..=150 percent
-}
-
-impl Default for ControlsState {
-    fn default() -> Self {
-        Self { seek: 0.0, volume: 100.0 }
-    }
-}
+use super::actions::{Action, seek_commit};
 
 /// `m:ss`, or `h:mm:ss` from one hour up. Unknown/negative/NaN counts as zero.
 pub fn format_time(seconds: f64) -> String {
@@ -22,30 +12,65 @@ pub fn format_time(seconds: f64) -> String {
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
-pub fn show(ui: &mut egui::Ui, s: &mut ControlsState, state: Option<&PlaybackState>) {
-    let (position, duration) = state.map_or((0.0, 0.0), |p| (p.position, p.duration));
+/// What the controls bar remembers between frames.
+#[derive(Default)]
+pub struct ControlsState {
+    /// Position (0..=1) shown while the user drags the seek bar; the real seek is sent on release.
+    pub seek_preview: Option<f32>,
+}
+
+pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut ControlsState) -> Vec<Action> {
+    let mut actions = Vec::new();
+    let default = PlaybackState::default();
+    let st = state.unwrap_or(&default);
+    let has_player = state.is_some();
+    let loaded = st.file.is_some();
     // duration == 0.0 means "unknown / nothing loaded" (player contract).
-    s.seek = if duration > 0.0 { (position / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
-    if let Some(p) = state {
-        s.volume = p.volume as f32;
-    }
+    let can_seek = loaded && st.duration > 0.0;
+
+    let live = if st.duration > 0.0 { (st.position / st.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let mut fraction = ctl.seek_preview.unwrap_or(live);
+    let mut volume = st.volume as f32;
 
     ui.add_space(6.0);
     ui.spacing_mut().slider_width = ui.available_width() - 110.0;
     ui.horizontal(|ui| {
-        ui.label(format_time(position));
-        ui.add_enabled(false, egui::Slider::new(&mut s.seek, 0.0..=1.0).show_value(false)); // TODO: enable when open/seek are wired (M1)
-        ui.label(format_time(duration));
+        ui.label(format_time(f64::from(fraction) * st.duration));
+        let seek = ui.add_enabled(can_seek, egui::Slider::new(&mut fraction, 0.0..=1.0).show_value(false));
+        if seek.changed() {
+            ctl.seek_preview = Some(fraction);
+        }
+        let (preview, to_send) = seek_commit(ctl.seek_preview, seek.is_pointer_button_down_on(), st.duration);
+        ctl.seek_preview = preview;
+        actions.extend(to_send.map(Action::SeekTo));
+        ui.label(format_time(st.duration));
     });
     ui.horizontal(|ui| {
-        ui.add_enabled(false, egui::Button::new("Prev"));
-        ui.add_enabled(false, egui::Button::new(if state.is_some_and(|p| !p.paused) { "Pause" } else { "Play" }));
-        ui.add_enabled(false, egui::Button::new("Next"));
+        if ui.add_enabled(has_player, egui::Button::new("Open")).clicked() {
+            actions.push(Action::OpenDialog);
+        }
+        if ui.add_enabled(loaded, egui::Button::new(if st.paused { "Play" } else { "Pause" })).clicked() {
+            actions.push(Action::TogglePause);
+        }
+        if ui.add_enabled(loaded, egui::Button::new("Stop")).clicked() {
+            actions.push(Action::Stop);
+        }
+        // Prev / Next arrive with the playlist (milestone 2).
         ui.add_space(12.0);
-        ui.label("Vol");
+        if ui.add_enabled(has_player, egui::Button::new(if st.muted { "Unmute" } else { "Mute" })).clicked() {
+            actions.push(Action::ToggleMute);
+        }
         ui.spacing_mut().slider_width = 110.0;
-        ui.add_enabled(false, egui::Slider::new(&mut s.volume, 0.0..=150.0).show_value(false));
+        let vol = ui.add_enabled(has_player, egui::Slider::new(&mut volume, 0.0..=150.0).show_value(false));
+        if vol.changed() {
+            actions.push(Action::SetVolume(f64::from(volume)));
+        }
+        ui.label(format!("{:.0}%", st.volume));
+        if ui.button("Fullscreen").clicked() {
+            actions.push(Action::ToggleFullscreen);
+        }
     });
+    actions
 }
 
 #[cfg(test)]
