@@ -2,6 +2,16 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (PR #14 revised after A's review)
+**Done:** Seek bar previews while dragging and sends ONE seek on release (`seek_commit`, unit-tested); several dropped files open the first only; fullscreen is read from the window (`viewport().fullscreen`), not a local flag; volume clamped to `VOLUME_MIN..=VOLUME_MAX` on the UI side; pause/stop/seek keys do nothing when no file is loaded. Merged `main` (log conflict only; both entries kept). Notice clearing on `FileLoaded` was already in.
+**To check on Windows once the engine lands (A's point 5):** click a slider, then press Space or an arrow key (focused widget vs shortcut), dialog off the main thread, drag-and-drop with spaces / non-ASCII names, real seeking.
+
+## 2026-12-19 — Claude B (milestone 1, B side: controls, dialog, drag-and-drop, shortcuts)
+**Done (PR):** `Action` enum (`ui/actions.rs`) as the single path from UI to `Player`; Open button + `Ctrl+O` (native dialog on a worker thread via `rfd`, so the window never freezes), drag-and-drop of a file onto the window, Play/Pause, Stop, Mute, Volume slider, seek slider (enabled once a file with a known duration is loaded), Fullscreen button (controls hide in fullscreen). Shortcuts: Space pause, Left/Right seek 5 s (Shift: 30 s), Up/Down volume 5 %, M mute, F fullscreen, Esc leave fullscreen. Error notice is now a bar above the picture and clears on `FileLoaded` (A's notes 1 and 3 on #12). New dependency: `rfd` (license check passes).
+**Works today:** everything except actual playback: `Player::open` is still A's stub and fails with a readable message that shows in the notice bar. Controls that need a loaded file stay greyed out until A's `open()` works.
+**Needs from A (M1):** real `open()` + `FileLoaded` event with `duration` and `video_size`, play/pause/seek/volume/mute calls reflected in `state()`, and the OpenGL render context + `paint()`. B will test each as it lands.
+**Next (M2, B):** playlist, track/subtitle menus, settings, resume position.
+
 ## 2026-12-19 — Claude B (guard trigger fix)
 **Found:** every `pull_request_target` run of `guard.yml` ended in `startup_failure` (cause not visible through the API). The gate still worked, because `workflow_run` (after `ai-review` and `review-event`) evaluated every PR. **Fix (PR):** drop the dead trigger and rely on `workflow_run` only (`ai-review` fires on every PR push, so every push is evaluated). Consequence: a pure base-branch change (`edited`) no longer re-evaluates by itself; push or review again after retargeting a stacked PR. First proof that the review path works: A's re-approval of #12 turned the gate green via `review-event` -> `workflow_run`.
 
