@@ -21,14 +21,16 @@ pub struct ControlsState {
 }
 
 /// What the controls need to know about the playlist.
-pub struct PlaylistInfo {
+pub struct PlaylistInfo<'a> {
     pub has_items: bool,
+    /// Recently opened files, newest first.
+    pub recent: &'a [String],
     pub shuffle: bool,
     pub repeat: Repeat,
     pub panel_open: bool,
 }
 
-pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut ControlsState, list: &PlaylistInfo) -> Vec<Action> {
+pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut ControlsState, list: &PlaylistInfo<'_>) -> Vec<Action> {
     let mut actions = Vec::new();
     let default = PlaybackState::default();
     let st = state.unwrap_or(&default);
@@ -68,6 +70,17 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
         if ui.add_enabled(has_player, egui::Button::new("Open")).clicked() {
             actions.push(Action::OpenDialog);
         }
+        ui.add_enabled_ui(has_player && !list.recent.is_empty(), |ui| {
+            ui.menu_button("Recent", |ui| {
+                for name in list.recent {
+                    let shown = std::path::Path::new(name).file_name().map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned());
+                    if ui.button(shown).on_hover_text(name).clicked() {
+                        actions.push(Action::OpenFiles(vec![std::path::PathBuf::from(name)]));
+                        ui.close();
+                    }
+                }
+            });
+        });
         if ui.add_enabled(has_player && list.has_items, egui::Button::new("Prev")).clicked() {
             actions.push(Action::Prev);
         }

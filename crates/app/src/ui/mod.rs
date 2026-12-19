@@ -12,11 +12,13 @@ mod theme;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use rust_vp_player::{Player, PlayerError, PlayerEvent, VOLUME_MAX, VOLUME_MIN};
 
 use crate::playlist::Playlist;
+use crate::settings::{self, Saver, Settings};
 use actions::{Action, VIDEO_EXTENSIONS};
 
 /// Seconds a plain arrow key seeks; with Shift it is the long jump.
@@ -34,7 +36,18 @@ pub struct App {
     controls: controls::ControlsState,
     playlist: Playlist,
     show_playlist: bool,
+    settings: Settings,
+    /// Writes `settings` on its own thread (None when there is no place to store them).
+    saver: Option<Saver>,
+    /// Where the file being opened was left off; applied once it has loaded.
+    pending_resume: Option<f64>,
+    /// The file that has finished loading (positions are only remembered for it).
+    loaded_file: Option<String>,
+    last_position_save: Instant,
 }
+
+/// How often the position of the playing file is remembered.
+const POSITION_SAVE_EVERY: Duration = Duration::from_secs(5);
 
 /// What a finished file dialog should do with its files.
 #[derive(Clone, Copy)]
@@ -53,6 +66,8 @@ impl App {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64);
+        let config = settings::config_file();
+        let settings = config.as_deref().map(settings::load).unwrap_or_default();
         let mut app = Self {
             player: Player::new(cc),
             notice: None,
@@ -60,7 +75,18 @@ impl App {
             controls: controls::ControlsState::default(),
             playlist: Playlist::new(seed),
             show_playlist: files.len() > 1,
+            saver: config.map(Saver::start),
+            pending_resume: None,
+            loaded_file: None,
+            last_position_save: Instant::now(),
+            settings,
         };
+        app.playlist.set_shuffle(app.settings.shuffle);
+        app.playlist.set_repeat(app.settings.repeat);
+        if let Ok(player) = &mut app.player {
+            player.set_volume(app.settings.volume);
+            player.set_muted(app.settings.muted);
+        }
         if !files.is_empty() {
             app.playlist.replace(files);
             app.play_current();
@@ -68,9 +94,40 @@ impl App {
         app
     }
 
+    /// Writes the settings (on the saver's own thread).
+    fn persist(&self) {
+        if let Some(saver) = &self.saver {
+            saver.save(&self.settings);
+        }
+    }
+
+    /// Remembers where the playing file is, at most every few seconds. `force` skips the wait.
+    fn remember_position(&mut self, force: bool) {
+        if !force && self.last_position_save.elapsed() < POSITION_SAVE_EVERY {
+            return;
+        }
+        self.last_position_save = Instant::now();
+        let Ok(player) = &self.player else { return };
+        let state = player.state();
+        let Some(file) = state.file.map(|f| f.to_string_lossy().into_owned()) else { return };
+        // Only for a file that has finished loading: right after opening, the numbers can still
+        // belong to the previous file.
+        if self.loaded_file.as_deref() == Some(file.as_str())
+            && self.settings.record_position(&file, state.position, state.duration)
+        {
+            self.persist();
+        }
+    }
+
     /// Starts playing a file; a failure shows in the notice bar.
     fn play(&mut self, path: &Path) {
         self.notice = None;
+        if self.player.is_ok() {
+            let name = path.to_string_lossy().into_owned();
+            self.pending_resume = self.settings.resume_for(&name);
+            self.settings.add_recent(&name);
+            self.persist();
+        }
         if let Ok(player) = &mut self.player
             && let Err(error) = player.open(path)
         {
@@ -218,11 +275,15 @@ impl App {
             Action::ClearPlaylist => return self.playlist.clear(),
             Action::ToggleShuffle => {
                 let on = !self.playlist.shuffle();
-                return self.playlist.set_shuffle(on);
+                self.playlist.set_shuffle(on);
+                self.settings.shuffle = on;
+                return self.persist();
             }
             Action::CycleRepeat => {
                 let next = self.playlist.repeat().cycle();
-                return self.playlist.set_repeat(next);
+                self.playlist.set_repeat(next);
+                self.settings.repeat = next;
+                return self.persist();
             }
             _ => {}
         }
@@ -254,6 +315,9 @@ impl eframe::App for App {
     /// Frees the player (and libmpv's OpenGL render context) now, while eframe's GL context is still
     /// alive. Dropping it later, after eframe has destroyed its GL objects, could crash on exit.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Remember where the file was left off, and wait for the settings to reach the disk.
+        self.remember_position(true);
+        self.saver = None;
         self.player = Err(PlayerError::NoGlContext); // placeholder: the window is closing
     }
 
@@ -262,22 +326,47 @@ impl eframe::App for App {
 
         // Drain events first, so `state()` below is fresh.
         let mut file_ended = false;
+        let mut file_loaded = false;
         if let Ok(player) = &mut self.player {
             for event in player.poll_events() {
                 match event {
                     PlayerEvent::Error(text) => self.notice = Some(text),
-                    PlayerEvent::FileLoaded => self.notice = None,
+                    PlayerEvent::FileLoaded => file_loaded = true,
                     PlayerEvent::EndOfFile => file_ended = true,
                     PlayerEvent::TracksChanged => {}
                 }
             }
         }
+        if file_loaded {
+            self.notice = None;
+            if let Ok(player) = &mut self.player {
+                self.loaded_file = player.state().file.map(|f| f.to_string_lossy().into_owned());
+                // Carry on where the file was left off last time.
+                if let Some(seconds) = self.pending_resume.take() {
+                    player.seek_to(seconds);
+                }
+            }
+        }
         if file_ended {
-            // The file finished by itself: play what the playlist says comes next (if anything).
+            // A finished file has nothing to resume. Then play what the playlist says comes next.
+            if let Some(name) = self.loaded_file.take()
+                && self.settings.forget_position(&name)
+            {
+                self.persist();
+            }
             let next = self.playlist.on_end_of_file();
             self.play_selected(next);
         }
         let state = self.player.as_ref().ok().map(Player::state);
+        if let Some(st) = &state {
+            // Volume and mute are remembered as soon as they change.
+            if (st.volume - self.settings.volume).abs() > 0.01 || st.muted != self.settings.muted {
+                self.settings.volume = st.volume;
+                self.settings.muted = st.muted;
+                self.persist();
+            }
+        }
+        self.remember_position(false);
 
         let mut pending: Vec<Action> = Self::input_actions(&ctx);
         pending.extend(self.poll_dialog());
@@ -304,6 +393,7 @@ impl eframe::App for App {
                         shuffle: self.playlist.shuffle(),
                         repeat: self.playlist.repeat(),
                         panel_open: self.show_playlist,
+                        recent: &self.settings.recent,
                     };
                     pending.extend(controls::show(ui, state.as_ref(), &mut self.controls, &info));
                 });

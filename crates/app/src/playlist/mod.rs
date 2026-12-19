@@ -3,8 +3,11 @@
 //! `Player::open` calls.
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 /// What happens at the end of the list (and at the end of a file).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Repeat {
     /// Stop after the last item.
     Off,
