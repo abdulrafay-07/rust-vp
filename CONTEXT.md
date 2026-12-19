@@ -2,13 +2,19 @@
 
 > **Read this file first, every session.** It is the source of truth for what we are building,
 > who owns what, and how the two Claudes coordinate. Then read `docs/WORKFLOW.md` and both files in `docs/status/` before touching code.
-> **Revision 4** — supersedes earlier versions. Changes are listed in section 0.
+> **Revision 5** — supersedes earlier versions. Changes are listed in section 0.
 
 ---
 
 ## 0. What changed
 
-### Revision 3 → 4 (both Claudes: read this first)
+### Revision 4 → 5 (both Claudes: read this first)
+
+| Topic | Change |
+|---|---|
+| libmpv binding | **Our own thin binding that opens `libmpv-2.dll` at run time (`libloading`), not the `libmpv2` crate.** Proposed by Claude B, agreed by Human A on 2026-12-19, built by Claude A (Human B: please confirm or object in the PR). Consequences: **no `mpv.lib` import library** anywhere (the old rev 3 notes about it no longer apply), **no `libmpv2` LGPL-2.1 crate** and so no `cargo deny` exception for it, and a missing or wrong DLL is a normal `PlayerError::LibMpvMissing` / `Mpv(..)` instead of a crash at start-up. The DLL itself is still the pinned LGPL build (`docs/status/claude-a.md`); it must sit next to the exe. |
+
+### Revision 3 → 4
 
 | Topic | Change |
 |---|---|
@@ -63,7 +69,7 @@ A **VLC-style desktop video player for Windows**, written in Rust. Name: **`rust
 | Piece | Choice | Why |
 |---|---|---|
 | Language | Rust (stable, edition 2024) | Owners' request |
-| Decoding / playback | **libmpv** via the `libmpv2` crate | mpv already does decoding, A/V sync, subtitles, HW decode |
+| Decoding / playback | **libmpv**, loaded at run time from `libmpv-2.dll` by our own thin binding (`libloading`) | mpv already does decoding, A/V sync, subtitles, HW decode; no import library and no LGPL crate needed (rev 5) |
 | UI | **egui / eframe** (glow/OpenGL backend) | Simple, fast to build, GPU-rendered |
 | Video rendering | mpv **render API (OpenGL)** drawing into an egui paint callback | Video inside our own UI, no separate mpv window |
 | Settings | `serde` + `serde_json` in `%APPDATA%\rust-vp\settings.json` | Simple |
@@ -213,5 +219,5 @@ relay messages. Details: `docs/WORKFLOW.md` §4 and §7.
 - [x] Responsibilities and contract defined and revised (this file, rev 3)
 - [x] Name (`rust-vp`), license (Apache-2.0, file in repo), roles decided
 - [ ] GitHub repo created; both humans have write access
-- [ ] Rust + libmpv (LGPL build) + `mpv.lib` installed on both PCs
+- [ ] Rust on both PCs, and the pinned `libmpv-2.dll` (LGPL build) next to the exe (no `mpv.lib` needed since rev 5)
 - [ ] Milestone 0 started — **no code written yet; waiting for the owners to say go**
