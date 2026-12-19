@@ -48,6 +48,13 @@ fn os_shift_down() -> bool {
     false
 }
 
+/// In fullscreen the controls (and the mouse pointer) hide after the mouse has been still this long.
+const FULLSCREEN_IDLE: Duration = Duration::from_millis(2500);
+/// ...unless the pointer is this close to the bottom edge (points).
+const FULLSCREEN_BOTTOM_ZONE: f32 = 150.0;
+/// Percent per mouse-wheel notch over the picture.
+const WHEEL_VOLUME_STEP: f64 = 5.0;
+
 /// "Previous" restarts the playing file when it is further in than this many seconds.
 const PREVIOUS_RESTARTS_AFTER: f64 = 3.0;
 /// Percent per volume key press.
@@ -86,6 +93,11 @@ pub struct App {
     /// Files just dropped on the window while a playlist exists: waiting for "add or replace?".
     /// (the files, a subtitle file dropped with them).
     pending_drop: Option<(Vec<PathBuf>, Option<PathBuf>)>,
+    /// Fullscreen: when the mouse last moved (the controls and the cursor hide after a pause).
+    last_pointer_move: Instant,
+    last_pointer_pos: Option<egui::Pos2>,
+    /// The window title last set, so it is only sent when it changes.
+    shown_title: String,
     /// The last file ended and the playlist had nothing after it: nothing is playing any more,
     /// even though libmpv keeps the last picture (`keep-open`). Adding files then starts them.
     finished: bool,
@@ -139,6 +151,9 @@ impl App {
             audio_auto: true,
             pending_subtitle: None,
             finished: false,
+            last_pointer_move: Instant::now(),
+            last_pointer_pos: None,
+            shown_title: String::new(),
             pending_drop: None,
             settings,
         };
@@ -619,6 +634,23 @@ impl eframe::App for App {
             }
         }
         let state = self.player.as_ref().ok().map(Player::state);
+
+        // The window title shows what is playing.
+        let title = match state.as_ref().and_then(|st| st.file.as_ref()).and_then(|f| f.file_name()) {
+            Some(name) => format!("{} - rust-vp", name.to_string_lossy()),
+            None => "rust-vp".to_owned(),
+        };
+        if title != self.shown_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.shown_title = title;
+        }
+
+        // Has the mouse moved? (Fullscreen hides the controls and the pointer when it is still.)
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        if pointer != self.last_pointer_pos {
+            self.last_pointer_pos = pointer;
+            self.last_pointer_move = Instant::now();
+        }
         if let Some(st) = &state {
             // The last file ended earlier, but the user has since started it again (seeked back
             // and pressed play): something is playing, so "add files" must not replace it.
@@ -666,7 +698,45 @@ impl eframe::App for App {
                 });
             });
         }
-        if !Self::is_fullscreen(&ctx) {
+        let fullscreen = Self::is_fullscreen(&ctx);
+        // Fullscreen: the controls float over the picture, shown while the mouse moves, while it
+        // is near the bottom edge, or while a menu is open.
+        let near_bottom = pointer.is_some_and(|p| p.y > ctx.content_rect().bottom() - FULLSCREEN_BOTTOM_ZONE);
+        let controls_visible = !fullscreen
+            || near_bottom
+            || ctx.any_popup_open()
+            || self.last_pointer_move.elapsed() < FULLSCREEN_IDLE;
+        if fullscreen {
+            if controls_visible {
+                // Look again when the idle time is up, even if nothing else wakes the window.
+                ctx.request_repaint_after(FULLSCREEN_IDLE);
+                let width = ctx.content_rect().width();
+                egui::Area::new(egui::Id::unique("fullscreen_controls"))
+                    .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(0.0, 0.0))
+                    .order(egui::Order::Foreground)
+                    .show(&ctx, |ui| {
+                        egui::Frame::new().fill(egui::Color32::from_black_alpha(215)).inner_margin(8.0).show(ui, |ui| {
+                            ui.set_width(width - 16.0);
+                            let info = controls::PlaylistInfo {
+                                has_items: !self.playlist.is_empty(),
+                                shuffle: self.playlist.shuffle(),
+                                repeat: self.playlist.repeat(),
+                                panel_open: self.show_playlist,
+                                recent: &self.settings.recent,
+                                audio_auto: self.audio_auto,
+                                audio: &self.audio,
+                                subtitles: &self.subtitles,
+                                hardware: self.hardware.as_deref(),
+                            };
+                            pending.extend(controls::show(ui, state.as_ref(), &mut self.controls, &info));
+                        });
+                    });
+            } else {
+                // Idle: hide the mouse pointer too, like a cinema.
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+            }
+        }
+        if !fullscreen {
             egui::Panel::bottom("controls")
                 .resizable(false)
                 .show(ui, |ui| {
@@ -698,6 +768,17 @@ impl eframe::App for App {
             let rect = ui.available_rect_before_wrap();
             if let Ok(player) = &mut self.player {
                 player.paint(ui, rect);
+            }
+            // Double-click the picture: fullscreen on / off. Mouse wheel over it: volume.
+            let picture = ui.interact(rect, egui::Id::unique("picture"), egui::Sense::click());
+            if picture.double_clicked() {
+                pending.push(Action::ToggleFullscreen);
+            }
+            if picture.hovered() {
+                let wheel = ctx.input(|i| i.smooth_scroll_delta.y);
+                if wheel.abs() > 0.5 {
+                    pending.push(Action::VolumeBy(f64::from(wheel.signum()) * WHEEL_VOLUME_STEP));
+                }
             }
             if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
                 ui.put(rect, egui::Label::new(egui::RichText::new("Drop a file to open it").size(22.0)));
