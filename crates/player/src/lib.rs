@@ -194,6 +194,8 @@ impl Cache {
             ("dheight", Value::Int(v)) => self.set_display_size(None, Some(v)),
             ("dheight", _) => self.set_display_size(None, Some(0)),
             ("eof-reached", Value::Flag(true)) => self.report_end_of_file(out),
+            // Seeking back from the end clears the flag: the next end of file is news again.
+            ("eof-reached", Value::Flag(false)) => self.eof_reported = false,
             _ => {}
         }
     }
@@ -339,8 +341,9 @@ impl Player {
 
     /// Stops playback and unloads the file.
     pub fn stop(&mut self) {
+        // `paused` is left alone on purpose: libmpv's `pause` property does not change on `stop`,
+        // and `state()` already reads `true` while no file is loaded.
         self.cache.clear_file();
-        self.cache.state.paused = true;
         self.send(|mpv| mpv.command_async(0, &["stop"]));
     }
 
@@ -646,6 +649,30 @@ mod tests {
         assert_eq!(cache.state.video_size, Some((1920, 1080)));
         cache.apply_property("dheight", Value::None, &mut out);
         assert_eq!(cache.state.video_size, None);
+    }
+
+    #[test]
+    fn stopping_keeps_what_libmpv_said_about_pause() {
+        // libmpv keeps `pause` as it was across `stop`, and sends no new `pause` event when the
+        // next file starts, so the cache must not invent a `paused = true` of its own.
+        let mut p = Player::with_defaults();
+        let mut out = Vec::new();
+        p.cache.apply_property("path", Value::Text("a.mkv".to_owned()), &mut out);
+        p.cache.apply_property("pause", Value::Flag(false), &mut out);
+        p.stop();
+        assert!(p.state().paused, "nothing is loaded, so nothing is playing");
+        p.cache.apply_property("path", Value::Text("b.mkv".to_owned()), &mut out);
+        assert!(!p.state().paused, "the next file plays, as libmpv last said");
+    }
+
+    #[test]
+    fn the_end_of_a_file_is_reported_again_after_seeking_back() {
+        let mut cache = Cache::new();
+        let mut out = Vec::new();
+        cache.apply_property("eof-reached", Value::Flag(true), &mut out);
+        cache.apply_property("eof-reached", Value::Flag(false), &mut out);
+        cache.apply_property("eof-reached", Value::Flag(true), &mut out);
+        assert_eq!(out, vec![PlayerEvent::EndOfFile, PlayerEvent::EndOfFile]);
     }
 
     #[test]
