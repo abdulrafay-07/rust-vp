@@ -40,9 +40,19 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
         if seek.changed() {
             ctl.seek_preview = Some(fraction);
         }
-        let (preview, to_send) = seek_commit(ctl.seek_preview, seek.is_pointer_button_down_on(), st.duration);
-        ctl.seek_preview = preview;
-        actions.extend(to_send.map(Action::SeekTo));
+        if can_seek {
+            let (preview, to_send) = seek_commit(ctl.seek_preview, seek.is_pointer_button_down_on(), st.duration);
+            ctl.seek_preview = preview;
+            actions.extend(to_send.map(Action::SeekTo));
+        } else {
+            // Stopped or a new file mid-drag: drop the preview instead of seeking to 0.
+            ctl.seek_preview = None;
+        }
+        // The arrow keys are shortcuts, so a slider must not keep keyboard focus after the mouse is
+        // released (one key press would otherwise move the slider AND fire the shortcut).
+        if seek.has_focus() && !seek.is_pointer_button_down_on() {
+            seek.surrender_focus();
+        }
         ui.label(format_time(st.duration));
     });
     ui.horizontal(|ui| {
@@ -64,6 +74,9 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
         let vol = ui.add_enabled(has_player, egui::Slider::new(&mut volume, 0.0..=150.0).show_value(false));
         if vol.changed() {
             actions.push(Action::SetVolume(f64::from(volume)));
+        }
+        if vol.has_focus() && !vol.is_pointer_button_down_on() {
+            vol.surrender_focus();
         }
         ui.label(format!("{:.0}%", st.volume));
         if ui.button("Fullscreen").clicked() {
