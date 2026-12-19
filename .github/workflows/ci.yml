@@ -1,0 +1,40 @@
+# Build, lint and test on Windows (the platform we ship). Required check name: `build`.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      # TODO(A): add the pinned libmpv download + mpv.lib steps here once crates/player needs them.
+      - run: cargo build --workspace --locked
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: Package dev build
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          mkdir dist
+          cp target/debug/rust-vp.exe dist/
+          # TODO(A): copy libmpv-2.dll + libmpv LGPL text + source link into dist/.
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: rust-vp-windows
+          path: dist/
+          retention-days: 14
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses advisories bans

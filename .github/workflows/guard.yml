@@ -1,0 +1,150 @@
+# Ownership guard + PR tier labels + merge gate (docs/WORKFLOW.md §5, §6).
+# Required check names: `ownership-guard`, `merge-gate`.
+name: guard
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
+permissions:
+  contents: read
+  pull-requests: write
+  checks: read
+env:
+  CLAUDE_A: shahmeerahmed2006-cloud
+  CLAUDE_B: frenzyali
+jobs:
+  ownership-guard:
+    runs-on: ubuntu-latest
+    outputs:
+      tier: ${{ steps.g.outputs.tier }}
+    steps:
+      - id: g
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const author = pr.user.login;
+            const files = (await github.paginate(github.rest.pulls.listFiles,
+              {...context.repo, pull_number: pr.number, per_page: 100})).map(f => f.filename);
+            const A_OWN = [/^crates\/player\//, /^docs\/status\/claude-a\.md$/];
+            const B_OWN = [/^crates\/app\//, /^assets\//, /^installer\//, /^\.github\//,
+                           /^README\.md$/, /^docs\/status\/claude-b\.md$/];
+            const T0 = [/^docs\/status\//, /^docs\/decisions\//, /^README\.md$/];
+            const T2 = [/^Cargo\.(toml|lock)$/, /^CONTEXT\.md$/, /^CLAUDE\.md$/, /^LICENSE$/,
+                        /^docs\/WORKFLOW\.md$/, /^\.github\//, /^\.gitignore$/, /^deny\.toml$/,
+                        /^crates\/[^/]+\/Cargo\.toml$/, /^crates\/player\/src\/lib\.rs$/];
+            const any = (res, f) => res.some(r => r.test(f));
+            const mine = author === process.env.CLAUDE_A ? A_OWN
+                       : author === process.env.CLAUDE_B ? B_OWN : null;
+            const other = author === process.env.CLAUDE_A ? B_OWN : A_OWN;
+            const problems = [];
+            if (!mine) problems.push(`PR author ${author} is not one of the two Claude accounts (tier 3).`);
+            const prefix = author === process.env.CLAUDE_A ? 'a/' : 'b/';
+            if (mine && !pr.head.ref.startsWith(prefix))
+              problems.push(`Branch ${pr.head.ref} must start with ${prefix} for author ${author}.`);
+            for (const f of files) {
+              if (mine && any(other, f) && !any(mine, f))
+                problems.push(`${f} belongs to the other Claude. Open an issue (to:A / to:B) instead.`);
+            }
+            let tier = 1;
+            if (files.every(f => any(T0, f))) tier = 0;
+            if (files.some(f => any(T2, f))) tier = 2;
+            if (!mine) tier = 3;
+            core.setOutput('tier', String(tier));
+            // Label (best effort; labels are for humans, the gate recomputes the tier itself).
+            try {
+              for (const l of pr.labels.filter(l => /^tier-\d$/.test(l.name)))
+                await github.rest.issues.removeLabel({...context.repo, issue_number: pr.number, name: l.name});
+              await github.rest.issues.addLabels({...context.repo, issue_number: pr.number, labels: [`tier-${tier}`]});
+            } catch (e) { core.warning(`label: ${e.message}`); }
+            if (problems.length) core.setFailed(problems.join('\n'));
+  ai-review:
+    # Tier 1 code only; never on review events (saves usage) and never on fork PRs (no secrets there).
+    needs: ownership-guard
+    if: >-
+      github.event_name == 'pull_request' &&
+      needs.ownership-guard.outputs.tier == '1' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Reviewer prompt
+        id: p
+        run: |
+          {
+            echo 'text<<EOF_PROMPT'
+            cat <<'EOT'
+          Review pull request ${{ github.event.pull_request.number }} in this repo (project rules: CONTEXT.md and docs/WORKFLOW.md).
+          Check: correctness; no unwrap()/expect() on runtime failures; every unsafe block has a // SAFETY: comment;
+          nothing blocks the UI thread; the Player contract in CONTEXT.md section 4 is respected; the "For humans"
+          paragraph in the PR description is accurate. Use only read-only tools and gh pr view/diff. Be brief.
+          Post ONE PR comment with your findings. Its LAST line must be exactly `VERDICT: OK` if there are no
+          blocking issues, or `VERDICT: BLOCK` otherwise. Style nits are never blocking.
+          EOT
+            echo EOF_PROMPT
+          } >> "$GITHUB_OUTPUT"
+      # Each side's token reviews the OTHER side's PRs (WORKFLOW.md section 6); fall back to the other token.
+      - name: Review (primary token)
+        id: r1
+        continue-on-error: true
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ github.event.pull_request.user.login == 'shahmeerahmed2006-cloud' && secrets.CLAUDE_CODE_OAUTH_TOKEN_B || secrets.CLAUDE_CODE_OAUTH_TOKEN_A }}
+          prompt: ${{ steps.p.outputs.text }}
+          claude_args: --model claude-sonnet-5-5 --max-turns 10 --allowedTools "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Read,Grep,Glob"
+      - name: Review (fallback token)
+        if: steps.r1.outcome == 'failure'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ github.event.pull_request.user.login == 'shahmeerahmed2006-cloud' && secrets.CLAUDE_CODE_OAUTH_TOKEN_A || secrets.CLAUDE_CODE_OAUTH_TOKEN_B }}
+          prompt: ${{ steps.p.outputs.text }}
+          claude_args: --model claude-sonnet-5-5 --max-turns 10 --allowedTools "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Read,Grep,Glob"
+      - name: Verdict -> `ai-review` result
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const since = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+            const cs = await github.paginate(github.rest.issues.listComments,
+              {...context.repo, issue_number: context.payload.pull_request.number, since});
+            const v = cs.reverse().map(c => c.body.trim().split('\n').pop().trim())
+                        .find(l => l === 'VERDICT: OK' || l === 'VERDICT: BLOCK');
+            if (v !== 'VERDICT: OK') core.setFailed(`AI review verdict: ${v ?? 'missing'}`);
+  merge-gate:
+    needs: [ownership-guard, ai-review]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            if ('${{ needs.ownership-guard.result }}' !== 'success')
+              return core.setFailed('ownership-guard did not pass.');
+            const pr = context.payload.pull_request;
+            const tier = Number('${{ needs.ownership-guard.outputs.tier }}');
+            const head = pr.head.sha;
+            const author = pr.user.login;
+            const otherClaude = author === process.env.CLAUDE_A ? process.env.CLAUDE_B : process.env.CLAUDE_A;
+            if (tier === 0) return core.info('tier 0: nothing more required');
+            if (tier === 3) return core.setFailed('tier 3: a human must review and merge this by hand.');
+            if (tier === 1) {
+              const runs = await github.rest.checks.listForRef({...context.repo, ref: head, check_name: 'ai-review'});
+              const ok = runs.data.check_runs.some(r => r.conclusion === 'success');
+              return ok ? core.info('ai-review passed on this commit')
+                        : core.setFailed('tier 1 needs a successful `ai-review` on the current commit.');
+            }
+            // tier 2: approval from the OTHER Claude's account on the current head commit
+            const reviews = await github.paginate(github.rest.pulls.listReviews, {...context.repo, pull_number: pr.number});
+            const latest = {};
+            for (const r of reviews) latest[r.user.login] = r;
+            const a = latest[otherClaude];
+            if (a && a.state === 'APPROVED' && a.commit_id === head) return core.info(`approved by ${otherClaude}`);
+            core.setFailed(`tier 2 needs an APPROVED review from ${otherClaude} on the current commit (${head.slice(0,7)}).`);
