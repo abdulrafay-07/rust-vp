@@ -145,7 +145,7 @@ pub fn search(key: &str, file_name: &str, language: &str) -> Result<Vec<Hit>, St
     }
     // Nothing found: say what SubDL answered (no key or personal data in it), so that a wrong guess
     // about its reply shows up instead of hiding behind "not found".
-    Err(format!("No subtitles found. SubDL answered: {}", short(&notes.join(" | "))))
+    Err(format!("No subtitles found. SubDL answered: {}", notes.join(" | ").chars().take(700).collect::<String>()))
 }
 
 /// One request to SubDL with the app's key; the reply text.
@@ -175,8 +175,8 @@ fn describe(body: &str) -> String {
     let list = object.get("subtitles").and_then(Value::as_array);
     let first = list.and_then(|l| l.first()).map(|entry| {
         let fields: Vec<&str> = entry.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
-        let link: String = entry.get("url").and_then(Value::as_str).unwrap_or("-").chars().take(48).collect();
-        format!(" first[{}] url={link}", fields.join(","))
+        let link: String = entry.get("url").and_then(Value::as_str).unwrap_or("-").chars().take(80).collect();
+        format!(" url={link} first[{}]", fields.join(","))
     });
     format!("fields [{}], {} subtitles{}", keys.join(","), list.map_or(0, Vec::len), first.unwrap_or_default())
 }
@@ -270,10 +270,12 @@ fn hit_from_json(entry: &Value) -> Option<Hit> {
 /// a reply must not be able to send the app to some other site.
 pub fn download_url(link: &str) -> Option<String> {
     let path = link.strip_prefix(DOWNLOAD_HOST).unwrap_or(link);
-    let path = path.strip_prefix('/').map(|p| format!("/{p}"))?;
+    // With or without the leading slash.
+    let path = format!("/{}", path.strip_prefix('/').unwrap_or(path));
     let safe = path.starts_with("/subtitle/")
         && !path.contains("..")
-        && path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.".contains(c));
+        && !path.contains("//")
+        && path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.%~+".contains(c));
     safe.then(|| format!("{DOWNLOAD_HOST}{path}"))
 }
 
@@ -404,7 +406,8 @@ mod tests {
         assert_eq!(download_url("/subtitle/../secret"), None);
         assert_eq!(download_url("/other/1.zip"), None);
         assert_eq!(download_url("/subtitle/1.zip?api_key=x"), None, "no query strings");
-        assert_eq!(download_url("subtitle/1.zip"), None);
+        assert_eq!(download_url("subtitle/1.zip").as_deref(), Some("https://dl.subdl.com/subtitle/1.zip"), "no leading slash is fine");
+        assert_eq!(download_url("/subtitle//x.zip"), None);
     }
 
     #[test]
