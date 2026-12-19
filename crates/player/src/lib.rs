@@ -26,6 +26,11 @@ use std::ffi::c_int;
 use std::fmt;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// After a seek, how long older position reports from libmpv are ignored (unless libmpv says
+/// earlier that the seek is done), so the position does not jump back before it moves on.
+const SEEK_HOLD: Duration = Duration::from_millis(400);
 
 /// Lowest accepted volume, in percent.
 pub const VOLUME_MIN: f64 = 0.0;
@@ -137,6 +142,9 @@ struct Cache {
     display_height: i64,
     /// Whether the end of the current file has already been reported.
     eof_reported: bool,
+    /// While set and in the future, position reports from libmpv are ignored: a seek was just
+    /// requested, and they still describe the place we are leaving.
+    seek_hold_until: Option<Instant>,
 }
 
 impl Cache {
@@ -146,15 +154,33 @@ impl Cache {
             display_width: 0,
             display_height: 0,
             eof_reported: false,
+            seek_hold_until: None,
         }
+    }
+
+    fn seek_holding(&self) -> bool {
+        self.seek_hold_until.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Shows the new position at once after a seek request, instead of waiting for libmpv.
+    fn note_seek(&mut self, position: f64) {
+        self.state.position = position;
+        self.seek_hold_until = Some(Instant::now() + SEEK_HOLD);
     }
 
     /// Stores a changed property. Events worth telling the UI about are added to `out`.
     fn apply_property(&mut self, name: &str, value: mpv::Value, out: &mut Vec<PlayerEvent>) {
         use mpv::Value;
         match (name, value) {
-            ("time-pos", Value::Double(v)) => self.state.position = v.max(0.0),
-            ("time-pos", _) => self.state.position = 0.0,
+            ("time-pos", Value::Double(v)) => {
+                if !self.seek_holding() {
+                    self.state.position = v.max(0.0);
+                }
+            }
+            ("time-pos", _) => {
+                self.state.position = 0.0;
+                self.seek_hold_until = None;
+            }
             ("duration", Value::Double(v)) => self.state.duration = v.max(0.0),
             ("duration", _) => self.state.duration = 0.0,
             ("pause", Value::Flag(paused)) => self.state.paused = paused,
@@ -201,6 +227,7 @@ impl Cache {
         self.state.video_size = None;
         self.display_width = 0;
         self.display_height = 0;
+        self.seek_hold_until = None;
     }
 }
 
@@ -322,12 +349,10 @@ impl Player {
         if !seconds.is_finite() {
             return;
         }
-        let duration = self.cache.state.duration;
-        let target = if duration > 0.0 {
-            seconds.clamp(0.0, duration)
-        } else {
-            seconds.max(0.0)
-        };
+        let target = self.clamp_position(seconds);
+        if self.cache.state.file.is_some() {
+            self.cache.note_seek(target);
+        }
         let text = target.to_string();
         self.send(|mpv| mpv.command_async(0, &["seek", text.as_str(), "absolute"]));
     }
@@ -337,8 +362,22 @@ impl Player {
         if !delta_seconds.is_finite() {
             return;
         }
+        if self.cache.state.file.is_some() {
+            let target = self.clamp_position(self.cache.state.position + delta_seconds);
+            self.cache.note_seek(target);
+        }
         let text = delta_seconds.to_string();
         self.send(|mpv| mpv.command_async(0, &["seek", text.as_str(), "relative"]));
+    }
+
+    /// Keeps a position between 0 and the length of the file (when the length is known).
+    fn clamp_position(&self, seconds: f64) -> f64 {
+        let duration = self.cache.state.duration;
+        if duration > 0.0 {
+            seconds.clamp(0.0, duration)
+        } else {
+            seconds.max(0.0)
+        }
     }
 
     /// Sets the volume in percent; clamped to `0.0..=150.0`.
@@ -413,8 +452,11 @@ impl Player {
             match event {
                 mpv::Event::FileLoaded => {
                     self.cache.eof_reported = false;
+                    self.cache.seek_hold_until = None;
                     out.push(PlayerEvent::FileLoaded);
                 }
+                // The seek is done: from now on libmpv's positions are the truth again.
+                mpv::Event::PlaybackRestart => self.cache.seek_hold_until = None,
                 mpv::Event::EndFile { reason, error } => {
                     if reason == mpv::END_FILE_REASON_ERROR {
                         out.push(PlayerEvent::Error(
@@ -518,6 +560,38 @@ mod tests {
         p.seek_by(f64::NAN);
         assert_eq!(p.state().position, 0.0);
         assert!(p.poll_events().is_empty());
+    }
+
+    #[test]
+    fn a_seek_shows_the_new_position_at_once_and_holds_off_older_reports() {
+        let mut p = Player::with_defaults();
+        p.cache.state.file = Some(PathBuf::from("movie.mkv"));
+        p.cache.state.duration = 100.0;
+        let mut out = Vec::new();
+
+        p.seek_to(50.0);
+        assert_eq!(p.state().position, 50.0);
+        // Make the hold long enough that a slow test machine cannot outlast it.
+        p.cache.seek_hold_until = Some(Instant::now() + Duration::from_secs(60));
+        // libmpv still reports the place we left: ignored while the seek is in flight.
+        p.cache.apply_property("time-pos", Value::Double(10.0), &mut out);
+        assert_eq!(p.state().position, 50.0);
+        // Once libmpv says the seek is done, its reports count again.
+        p.cache.seek_hold_until = None;
+        p.cache.apply_property("time-pos", Value::Double(51.0), &mut out);
+        assert_eq!(p.state().position, 51.0);
+    }
+
+    #[test]
+    fn relative_seeks_stay_inside_the_file() {
+        let mut p = Player::with_defaults();
+        p.cache.state.file = Some(PathBuf::from("movie.mkv"));
+        p.cache.state.duration = 100.0;
+        p.cache.state.position = 10.0;
+        p.seek_by(-20.0);
+        assert_eq!(p.state().position, 0.0);
+        p.seek_by(500.0);
+        assert_eq!(p.state().position, 100.0);
     }
 
     #[test]

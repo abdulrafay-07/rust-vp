@@ -60,6 +60,7 @@ const EVENT_SHUTDOWN: c_int = 1;
 const EVENT_COMMAND_REPLY: c_int = 5;
 const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
+const EVENT_PLAYBACK_RESTART: c_int = 21;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
 
 /// `mpv_end_file_reason`: the file played to its end.
@@ -267,6 +268,8 @@ pub(crate) enum Value {
 pub(crate) enum Event {
     /// A file finished loading.
     FileLoaded,
+    /// Playback (re)started: after loading, and after a seek has finished.
+    PlaybackRestart,
     /// A file ended; `reason` is one of the `END_FILE_REASON_*` values.
     EndFile { reason: c_int, error: c_int },
     /// The answer to a command sent with [`Mpv::command_async`].
@@ -450,6 +453,7 @@ impl Mpv {
                 EVENT_NONE => return None,
                 EVENT_SHUTDOWN => return Some(Event::Shutdown),
                 EVENT_FILE_LOADED => return Some(Event::FileLoaded),
+                EVENT_PLAYBACK_RESTART => return Some(Event::PlaybackRestart),
                 EVENT_COMMAND_REPLY => {
                     return Some(Event::CommandReply {
                         userdata: raw.reply_userdata,

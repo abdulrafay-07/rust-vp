@@ -14,7 +14,10 @@ the picture's proportions, so a video that does not fit gets black bars). `Playe
 text). Audio/subtitle tracks stay stubs until milestone 2.
 **Contract changes:** none to any signature. Behaviour to know about: `open()` returning `Ok` only means
 "queued"; `state().paused` reads `true` while no file is loaded; every seek is one async mpv command, so
-send one per user action, not one per frame; `paint()` shows "No video loaded" until a file is loaded.
+send one per user action, not one per frame; `seek_to`/`seek_by` show the new position in `state()` at
+once and ignore older position reports from libmpv for up to 400 ms (or until libmpv says the seek is
+done), so a UI needs no workaround to stop the position jumping back after a seek; `paint()` shows
+"No video loaded" until a file is loaded.
 **Not verified:** nothing here has been compiled or run (no Rust toolchain on A's PC): CI is the first
 build, and only a Windows test with the real DLL can show the picture. Likely risk spots: the GL copy
 into the window (colours or orientation), and freeing libmpv's render context at exit when the GL
