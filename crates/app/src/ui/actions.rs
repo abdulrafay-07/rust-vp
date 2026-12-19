@@ -34,7 +34,11 @@ pub fn fraction_to_seconds(fraction: f32, duration: f64) -> f64 {
 /// Returns `(new preview, seek to send in seconds)`.
 pub fn seek_commit(preview: Option<f32>, pointer_down: bool, duration: f64) -> (Option<f32>, Option<f64>) {
     match preview {
-        Some(fraction) if !pointer_down => (None, Some(fraction_to_seconds(fraction, duration))),
+        // Never seek to the very end: that would finish the file at once.
+        Some(fraction) if !pointer_down => {
+            let latest = (duration - 1.0).max(0.0);
+            (None, Some(fraction_to_seconds(fraction, duration).min(latest)))
+        }
         other => (other, None),
     }
 }
@@ -52,6 +56,23 @@ mod tests {
     fn releasing_sends_exactly_one_seek() {
         assert_eq!(seek_commit(Some(0.25), false, 100.0), (None, Some(25.0)));
         assert_eq!(seek_commit(None, false, 100.0), (None, None));
+    }
+
+    #[test]
+    fn no_preview_means_nothing_happens() {
+        assert_eq!(seek_commit(None, true, 100.0), (None, None));
+    }
+
+    #[test]
+    fn seeking_to_the_end_stops_just_before_it() {
+        assert_eq!(seek_commit(Some(1.0), false, 100.0), (None, Some(99.0)));
+        assert_eq!(seek_commit(Some(1.0), false, 0.5), (None, Some(0.0)));
+    }
+
+    #[test]
+    fn unknown_duration_never_restarts_the_file() {
+        // duration 0.0 = unknown: a commit must not turn into a seek to 0 (use `can_seek` first).
+        assert_eq!(seek_commit(Some(0.7), false, 0.0), (None, Some(0.0)));
     }
 
     #[test]
