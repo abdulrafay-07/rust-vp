@@ -92,6 +92,10 @@ account fails if it touches B-owned files, and vice versa. The guard also fails 
 branch prefix doesn't match its author (`a/*` for A, `b/*` for B). Shared files are allowed but
 make the PR tier 2. A Claude that needs a change in the other's files opens an issue instead.
 
+**Retargeted stacked PRs:** the gate is evaluated after every push and every review (via `ai-review` /
+`review-event` + `workflow_run`), not when only the base branch changes. After retargeting a stacked PR,
+push or review again to refresh `merge-gate`.
+
 **Disagreement rule:** if the two Claudes go back and forth twice on the same PR without
 agreeing, the PR gets `needs-human` and waits. No third round.
 
