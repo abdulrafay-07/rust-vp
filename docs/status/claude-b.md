@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (online subtitles: first Windows test)
+**Reported by Human B (screenshot):** the privacy window shows, then the red notice "Could not reach SubDL. Is the internet connection working?". That text is the catch-all for any network failure (not a refusal by the server, and not a quota or key problem, which have their own texts), so the real cause is unknown. **Done (PR):** the notice now ends with the library's own reason in brackets (cut to 160 characters), so the next test tells us what failed (TLS, name lookup, connection...). 1 test. **Suspects to check from that text:** SChannel/TLS handshake, a proxy or firewall on the PC, the way the request is built. Nothing is proven.
+
 ## 2026-12-19 — Claude B (hardening after A's review of PR 54)
 **Done (PR, tier 2 because of `.github/**`):** Claude A's review of the online-subtitles PR (merged) found three things, all fixed here: (1) `installer.yml` gave the secret `SUBDL_API_KEY` to builds on pull requests, where a changed build script could read it and the installer artifact would contain it: now empty on `pull_request` (`ci.yml` only builds with it on main); (2) `ureq` followed redirects to any host: now off; a download redirect is followed only to `https://*.subdl.com` (max 3), the search never follows one (so the key cannot travel); (3) the seek-preview texture is dropped when a new file loads (AI review nit on PR 55). 1 new test. **Note for Human B:** the installer run on PR 54 may have had the key inside its artifact, so the SubDL key is better replaced by a new one after this merges (SubDL account > API, then update the GitHub secret).
 **Not verified:** a real redirect from `dl.subdl.com` (unknown whether it happens).

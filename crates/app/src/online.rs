@@ -87,8 +87,16 @@ fn explain(error: &ureq::Error) -> String {
         ureq::Error::StatusCode(429) => "SubDL's limit is used up for now. Try again later.".to_owned(),
         ureq::Error::StatusCode(code) => format!("SubDL answered with an error ({code})."),
         ureq::Error::Timeout(_) => "SubDL did not answer in time.".to_owned(),
-        _ => "Could not reach SubDL. Is the internet connection working?".to_owned(),
+        // The request itself could not be built: in practice, a character in the app's key that a web request cannot carry.
+        ureq::Error::Http(_) => "The request to SubDL could not be made. The app's SubDL key may contain a character that is not allowed (for example from copying it).".to_owned(),
+        // The technical reason stays in brackets, so a failure can be reported and understood.
+        other => format!("Could not reach SubDL. Is the internet connection working? ({})", short(&other.to_string())),
     }
+}
+
+/// The first 160 characters of a technical message (messages from libraries can be long).
+fn short(text: &str) -> String {
+    text.chars().take(160).collect()
 }
 
 /// Searches for subtitles for a video, by its file name, in one language (a SubDL code such as `EN`).
@@ -296,6 +304,12 @@ mod tests {
         assert!(!is_subdl_address("https://dl.subdl.com:8443/x"), "no ports");
         assert!(!is_subdl_address("//evil.example/x"));
         assert!(!is_subdl_address(""));
+    }
+
+    #[test]
+    fn long_technical_messages_are_cut() {
+        assert_eq!(short("abc"), "abc");
+        assert_eq!(short(&"x".repeat(500)).len(), 160);
     }
 
     #[test]
