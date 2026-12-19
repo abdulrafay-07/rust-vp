@@ -1,0 +1,37 @@
+# Publishes the backup copy of the pinned libmpv build as a GitHub release (a pre-release, clearly
+# not a program release), with the license texts and the source information. Started BY HAND:
+# Actions tab -> "mirror-libmpv" -> "Run workflow". Needs the owner's click on purpose: publishing a
+# file is a decision for a human (tier 3). Safe to run twice: it does nothing if the release exists.
+name: mirror-libmpv
+on:
+  workflow_dispatch:
+permissions:
+  contents: write   # only to create the release
+env:
+  TAG: libmpv-mirror-2026-12-19-af46702b05
+  FILE: mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z
+  SHA256: af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3
+  ORIGIN: https://github.com/zhongfly/mpv-winbuild/releases/download/2026-12-19-af46702b05
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Stop if the release already exists
+        id: exists
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; echo "Release $TAG already exists: nothing to do."; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Download the pinned build and check its fingerprint
+        if: steps.exists.outputs.exists == 'false'
+        run: |
+          curl -fsSL -o "$FILE" "$ORIGIN/$FILE"
+          echo "$SHA256  $FILE" | sha256sum -c -
+      - name: Create the release (pre-release, not "latest")
+        if: steps.exists.outputs.exists == 'false'
+        run: |
+          gh release create "$TAG" \
+            --title "libmpv backup copy (mpv af46702b0, 2026-12-19): not a program release" \
+            --notes-file assets/licenses/libmpv-release-notes.md \
+            --prerelease --latest=false \
+            "$FILE" assets/licenses/LGPL-3.0.txt assets/licenses/GPL-3.0.txt assets/licenses/libmpv-NOTICE.txt
