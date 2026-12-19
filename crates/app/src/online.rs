@@ -74,7 +74,15 @@ fn agent() -> ureq::Agent {
         // download may only be sent on to SubDL's own addresses (see `download`).
         .max_redirects(0)
         .max_redirects_will_error(false)
-        .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                // The certificates the operating system already trusts. The library's default is its
+                // own bundled list, which Windows' TLS (SChannel) cannot use: "unable to find any
+                // user-specified roots in the final cert chain".
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
         .user_agent(USER_AGENT)
         .build()
         .into()

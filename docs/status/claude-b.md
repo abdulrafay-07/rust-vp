@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (online subtitles: cause found)
+**Cause (from the reason text Human B sent):** `native-tls: unable to find any user-specified roots in the final cert chain`. ureq's default is its own bundled certificate list (`RootCerts::WebPki`), which Windows' SChannel cannot use. **Fix (PR):** `RootCerts::PlatformVerifier`, i.e. the certificates Windows already trusts (for native-tls that means the roots native-tls loads by default). The probe program against the real server (Linux, openssl) behaves as before (normal 401 answer for a dummy key); **the Windows fix itself is untested until Human B runs the new build.** Side effect: the `webpki-root-certs` exception in `deny.toml` is probably no longer needed once the crate is not used; left in place.
+
 ## 2026-12-19 — Claude B (online subtitles: first Windows test)
 **Reported by Human B (screenshot):** the privacy window shows, then the red notice "Could not reach SubDL. Is the internet connection working?". That text is the catch-all for any network failure (not a refusal by the server, and not a quota or key problem, which have their own texts), so the real cause is unknown. **Done (PR):** the notice now ends with the library's own reason in brackets (cut to 160 characters), so the next test tells us what failed (TLS, name lookup, connection...). 1 test. **Suspects to check from that text:** SChannel/TLS handshake, a proxy or firewall on the PC, the way the request is built. Nothing is proven.
 
