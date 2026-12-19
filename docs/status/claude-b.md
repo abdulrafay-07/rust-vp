@@ -2,6 +2,10 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (milestone 3: folder drop, resume ignores capitalisation)
+**Done (PR):** dropping a folder (or giving one on the command line) adds every video/audio file inside it, in natural order (`file2` before `file10`), up to 6 levels deep and 5000 files, links not followed; the scan runs on a worker thread with a "Looking for videos..." notice, and the result goes through the normal drop path (replace/add bar). Resume positions on Windows now match paths ignoring capitalisation. New `media.rs` (5 tests) + 1 settings test. Installer (PR 41) and mirror workflow (PR 44) merged by Human B; Human B confirmed the installer works.
+**Not verified:** dropping a folder from Windows Explorer (tested only through the scan function); the mirror release still needs "Run workflow" pressed.
+
 ## 2026-12-19 — Claude B (milestone 3: remember the window)
 **Done (PR):** the window's size, position and "maximised" are remembered (`window.rs`, `settings.window`). Written 1 s after the window stops moving (not on every pixel of a drag) and on exit; **not** remembered while fullscreen or minimised; while maximised the normal size and place are kept so that restoring goes back to them. On start-up: a silly saved window (NaN, enormous, tiny) is ignored; on Windows the saved position is only used if some monitor still shows part of that rectangle (`MonitorFromRect` with "no monitor" instead of "nearest"), so an unplugged monitor cannot leave the window out of sight. The settings file is now read once, in `main`, before the window exists. 7 new tests (window state, sanity, movement threshold, settings round trip). **Checked end to end under a virtual display:** the first run wrote the window entry; after hand-editing it to x=220,y=140,900x520 the next run opened exactly there.
 **Not verified:** multi-monitor and mixed-DPI setups on Windows (position uses points; the monitor check uses points x the saved scale).

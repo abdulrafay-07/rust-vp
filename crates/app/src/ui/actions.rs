@@ -11,7 +11,7 @@ pub enum Action {
     /// Replace the playlist with these files and play the first.
     OpenFiles(Vec<PathBuf>),
     /// Files were dropped on the window. `shift`: Shift was held (add instead of replace).
-    Dropped { files: Vec<PathBuf>, subtitle: Option<PathBuf>, shift: bool },
+    Dropped { files: Vec<PathBuf>, folders: Vec<PathBuf>, subtitle: Option<PathBuf>, shift: bool },
     /// Answer to the "add or replace?" bar after a drop.
     DropAdd,
     DropReplace,
@@ -54,20 +54,7 @@ pub enum Action {
     ExitFullscreen,
 }
 
-/// File extensions offered first in the open dialog ("All files" is always available too).
-pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "m4v", "mpg", "mpeg", "ts", "m2ts", "ogv",
-    "3gp", "mp3", "flac", "ogg", "wav", "m4a", "opus",
-];
-
-/// File extensions of subtitle files (also used to tell a dropped subtitle from a dropped video).
-pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "idx", "vtt", "sup"];
-
-pub fn is_subtitle_file(path: &std::path::Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| SUBTITLE_EXTENSIONS.iter().any(|s| s.eq_ignore_ascii_case(e)))
-}
+pub use crate::media::{SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, is_subtitle_file};
 
 /// The speeds offered in the Speed menu and stepped through with `[` and `]`.
 pub const SPEEDS: &[f64] = &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];

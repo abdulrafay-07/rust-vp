@@ -25,6 +25,16 @@ fn edge_margin(duration: f64) -> f64 {
 }
 
 /// The keys this version knows. Anything else in the file (written by a newer version) is kept.
+/// Whether two file paths name the same file for resume purposes. Windows ignores capitalisation
+/// in file names (`C:\Videos\A.mkv` is `c:\videos\a.mkv`), so there it is ignored here too.
+fn same_path(a: &str, b: &str) -> bool {
+    same_path_with(a, b, cfg!(windows))
+}
+
+fn same_path_with(a: &str, b: &str, ignore_case: bool) -> bool {
+    if ignore_case { a.to_lowercase() == b.to_lowercase() } else { a == b }
+}
+
 const KNOWN_KEYS: &[&str] = &["volume", "muted", "shuffle", "repeat", "recent", "resume", "window"];
 
 /// Where one file was left off.
@@ -166,7 +176,7 @@ impl Settings {
 
     /// Where `path` was left off, if it was.
     pub fn resume_for(&self, path: &str) -> Option<f64> {
-        self.resume.iter().find(|e| e.path == path).map(|e| e.seconds)
+        self.resume.iter().find(|e| same_path(&e.path, path)).map(|e| e.seconds)
     }
 
     /// Notes the current position of `path`. Near the start or the end it forgets the file
@@ -179,7 +189,7 @@ impl Settings {
         if position < margin || position > duration - margin {
             return self.forget_position(path);
         }
-        if let Some(index) = self.resume.iter().position(|e| e.path == path) {
+        if let Some(index) = self.resume.iter().position(|e| same_path(&e.path, path)) {
             if (self.resume[index].seconds - position).abs() < 1.0 {
                 return false;
             }
@@ -193,7 +203,7 @@ impl Settings {
     /// Forgets where `path` was left off. Returns whether it was known.
     pub fn forget_position(&mut self, path: &str) -> bool {
         let before = self.resume.len();
-        self.resume.retain(|e| e.path != path);
+        self.resume.retain(|e| !same_path(&e.path, path));
         self.resume.len() != before
     }
 
@@ -390,6 +400,13 @@ mod tests {
         s.record_position("a.mkv", 600.0, 3600.0);
         assert!(s.record_position("a.mkv", 3595.0, 3600.0), "nearly finished: forget it");
         assert_eq!(s.resume_for("a.mkv"), None);
+    }
+
+    #[test]
+    fn paths_compare_with_or_without_capitalisation() {
+        assert!(same_path_with("C:\\Videos\\A.mkv", "c:\\videos\\a.MKV", true));
+        assert!(!same_path_with("C:\\Videos\\A.mkv", "c:\\videos\\a.mkv", false));
+        assert!(same_path_with("a.mkv", "a.mkv", false));
     }
 
     #[test]
