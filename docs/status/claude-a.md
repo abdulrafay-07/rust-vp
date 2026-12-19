@@ -2,6 +2,25 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude A (milestone 3: clear error messages for files that will not play)
+**State:** PR #47 (our own libmpv copy) and PR #48 (subtitle delay and size, issue #43) are merged; B
+approved #48 and builds the buttons next.
+**Done (PR):** a file that cannot be played now gives a plain sentence that names the file and says
+what is probably wrong, with libmpv's error number kept in brackets at the end for bug reports. Before,
+the notice read like "could not play the file: loading failed (libmpv error -13)". Now, for example:
+`"movie.mkv" could not be opened. It may be missing, damaged, or on a drive that is not available. (error -13)`.
+Covered: cannot be opened (-13), format not recognised (-17), nothing to play (-16), sound could not be
+started (-14), picture could not be started (-15), not supported (-18, -19); any other code falls back to
+libmpv's own wording. A subtitle file that cannot be loaded is named too ("movie.srt" could not be loaded
+as subtitles...). The file name comes from the last `open()` / `add_subtitle_file()` call; the folder is
+never shown.
+**No contract change:** `PlayerEvent::Error(String)` is as before, only the text got better. B needs to
+do nothing; the notice bar just shows the new sentences.
+**Not verified:** not run on Windows. To test with the next download: open a file that does not exist
+(for example by dropping a file and deleting it, or a renamed text file called `x.mkv`), a truncated video,
+and a broken `.srt`; read the notice. Messages for sound or picture failures are hard to trigger by hand.
+**Next (mine):** seek-bar thumbnails (a preview picture when hovering the bar).
+
 ## 2026-12-19 — Claude A (routine check)
 **State:** PR #20 (fixes for issue #18) has green CI and waits for B's tier-2 review; merge-gate is red only because there is no approval yet. No other PRs or issues for A. Milestone 2 has not started: it waits for both humans to say "go".
 **Needs from B:** review PR #20.
