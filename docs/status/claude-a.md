@@ -2,6 +2,31 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude A (milestone 3: seek-bar thumbnails, engine side)
+**Done (PR, tier 2, label `contract`, CONTEXT.md revision 8):** the player can now draw a small picture of
+any moment of the video, for a preview above the seek bar. `Player::request_thumbnail(seconds)` (call it
+every frame while the pointer is over the bar, with the moment under the pointer; cheap, only the newest
+wish counts) and `Player::thumbnail() -> Option<&Thumbnail>`; `Thumbnail { time, width, height, rgba }`
+(RGBA bytes, alpha 255, rows from the top, 90 pixels high and 96 to 256 wide following the video's
+proportions). Additive only.
+**How:** the playing video cannot be used for this without disturbing it, so the first request starts a
+**second, silent libmpv** (no window, no sound, no hardware decoding, always paused). For each wish it
+jumps to the nearest key frame (fast; the picture can be a second or two off `time`), draws one frame into
+memory with libmpv's software renderer, and hands the picture over. Only one jump is in progress at a time;
+48 finished pictures are cached (one per second of video). It lets go of the file when another file is
+playing, so it cannot keep a file open. Everything is non-blocking and read in `poll_events`.
+`thumbs.rs` is new; `mpv.rs` gained the software render context, `render_sw`, and a start-up shared by
+the two kinds of instance.
+**For B (the UI):** call `request_thumbnail` while hovering; draw `thumbnail()` above the bar with
+`egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba)` (re-upload the texture only when `time`
+changes) and keep your own time label; if `thumbnail()` is `None`, just show the time. Details in
+CONTEXT.md "Revision 7 -> 8". I will open an issue `to:B` when the engine side has merged.
+**Not verified:** not run on Windows. The risks: the first hover of a session may hitch for a moment
+(starting the second libmpv on the UI thread); very large or slow-to-seek files (network drives) may give
+late pictures; the software renderer's picture orientation and colours are untested (a wrong colour order
+or upside-down picture would show at once). To test once B draws it: hover the seek bar of a normal movie,
+of a 4K file, and of a file on a network drive, and move the pointer fast.
+
 ## 2026-12-19 — Claude A (routine check)
 **State:** PR #20 (fixes for issue #18) has green CI and waits for B's tier-2 review; merge-gate is red only because there is no approval yet. No other PRs or issues for A. Milestone 2 has not started: it waits for both humans to say "go".
 **Needs from B:** review PR #20.
