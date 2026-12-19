@@ -24,6 +24,8 @@ use actions::{Action, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, is_subtitle_file};
 /// Seconds a plain arrow key seeks; with Shift it is the long jump.
 const SEEK_STEP: f64 = 5.0;
 const SEEK_STEP_LONG: f64 = 30.0;
+/// "Previous" restarts the playing file when it is further in than this many seconds.
+const PREVIOUS_RESTARTS_AFTER: f64 = 3.0;
 /// Percent per volume key press.
 const VOLUME_STEP: f64 = 5.0;
 
@@ -57,6 +59,9 @@ pub struct App {
     audio_auto: bool,
     /// A subtitle file dropped together with a video: loaded once that video has loaded.
     pending_subtitle: Option<PathBuf>,
+    /// The last file ended and the playlist had nothing after it: nothing is playing any more,
+    /// even though libmpv keeps the last picture (`keep-open`). Adding files then starts them.
+    finished: bool,
 }
 
 /// How often the position of the playing file is remembered.
@@ -106,6 +111,7 @@ impl App {
             hardware: None,
             audio_auto: true,
             pending_subtitle: None,
+            finished: false,
             settings,
         };
         app.playlist.set_shuffle(app.settings.shuffle);
@@ -158,6 +164,7 @@ impl App {
     /// picked this file (it goes into the recent list), false for the playlist moving on by itself.
     fn play(&mut self, path: &Path, chosen: bool) {
         self.notice = None;
+        self.finished = false;
         // Keep where the file we are leaving was, before the numbers change.
         self.remember_position(true);
         if self.player.is_ok() {
@@ -236,14 +243,22 @@ impl App {
     fn input_actions(ctx: &egui::Context) -> Vec<Action> {
         let mut out = Vec::new();
         ctx.input(|i| {
-            let (subtitles, media): (Vec<PathBuf>, Vec<PathBuf>) =
-                i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).partition(|p| is_subtitle_file(p));
+            // Folders cannot be played (and reading one must not happen on this thread); a drop is a
+            // few paths the user just chose, so one quick check each is fine.
+            let (subtitles, media): (Vec<PathBuf>, Vec<PathBuf>) = i
+                .raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.is_dir())
+                .partition(|p| is_subtitle_file(p));
             // A dropped subtitle file belongs to a video, not in the playlist. Dropped together with
             // videos, it goes to the new video, once that has loaded.
             if media.is_empty() {
                 out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitle));
             } else {
-                out.push(Action::OpenFiles(media));
+                // Holding Shift while dropping adds to the playlist instead of replacing it.
+                out.push(if i.modifiers.shift { Action::AddFiles(media) } else { Action::OpenFiles(media) });
                 out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitleAfterOpen));
             }
         });
@@ -251,6 +266,13 @@ impl App {
             return out;
         }
         ctx.input(|i| {
+            // Ctrl+O and Ctrl+A are shortcuts; every other key must be pressed on its own, so that
+            // Ctrl+P, Alt+F and friends keep their meaning for Windows.
+            if i.modifiers.command && i.key_pressed(egui::Key::O) { out.push(Action::OpenDialog); }
+            if i.modifiers.command && i.key_pressed(egui::Key::A) { out.push(Action::AddDialog); }
+            if i.modifiers.command || i.modifiers.alt {
+                return;
+            }
             let seek = if i.modifiers.shift { SEEK_STEP_LONG } else { SEEK_STEP };
             if i.key_pressed(egui::Key::Space) { out.push(Action::TogglePause); }
             if i.key_pressed(egui::Key::ArrowLeft) { out.push(Action::SeekBy(-seek)); }
@@ -268,8 +290,6 @@ impl App {
             if i.key_pressed(egui::Key::R) { out.push(Action::CycleRepeat); }
             if i.key_pressed(egui::Key::F) { out.push(Action::ToggleFullscreen); }
             if i.key_pressed(egui::Key::Escape) { out.push(Action::ExitFullscreen); }
-            if i.modifiers.command && i.key_pressed(egui::Key::O) { out.push(Action::OpenDialog); }
-            if i.modifiers.command && i.key_pressed(egui::Key::A) { out.push(Action::AddDialog); }
         });
         out
     }
@@ -311,7 +331,10 @@ impl App {
                 return self.play_current();
             }
             Action::AddFiles(files) => {
-                let nothing_playing = self.player.as_ref().map_or(true, |p| p.state().file.is_none());
+                // Nothing is playing when no file is loaded and none is being opened, or when the
+                // last one has ended with nothing after it.
+                let nothing_playing = self.opening.is_none()
+                    && (self.finished || self.player.as_ref().map_or(true, |p| p.state().file.is_none()));
                 let first = self.playlist.add(files);
                 self.show_playlist = true;
                 if let (true, Some(first)) = (nothing_playing, first) {
@@ -320,7 +343,12 @@ impl App {
                 }
                 return;
             }
-            Action::PlayIndex(index) => {
+            // Without a running player nothing can be played: leave the playlist alone.
+            Action::Next | Action::Prev | Action::PlayIndex { .. } if self.player.is_err() => return,
+            Action::PlayIndex { index, path } => {
+                if self.playlist.items().get(index) != Some(&path) {
+                    return;
+                }
                 let path = self.playlist.select(index);
                 return self.play_selected(path);
             }
@@ -329,11 +357,32 @@ impl App {
                 return self.play_selected(path);
             }
             Action::Prev => {
+                // Like most players: more than a few seconds in, "previous" restarts this file.
+                let restart = self.player.as_ref().is_ok_and(|p| {
+                    let state = p.state();
+                    state.file.is_some() && state.position > PREVIOUS_RESTARTS_AFTER
+                });
+                if restart {
+                    if let Ok(player) = &mut self.player {
+                        player.seek_to(0.0);
+                    }
+                    return;
+                }
                 let path = self.playlist.prev();
                 return self.play_selected(path);
             }
-            Action::RemoveAt(index) => return self.playlist.remove(index),
-            Action::MoveItem { from, to } => return self.playlist.move_item(from, to),
+            Action::RemoveAt { index, path } => {
+                if self.playlist.items().get(index) == Some(&path) {
+                    self.playlist.remove(index);
+                }
+                return;
+            }
+            Action::MoveItem { from, to, path } => {
+                if self.playlist.items().get(from) == Some(&path) {
+                    self.playlist.move_item(from, to);
+                }
+                return;
+            }
             Action::ClearPlaylist => return self.playlist.clear(),
             Action::ClearHistory => {
                 self.settings.clear_history();
@@ -396,8 +445,26 @@ impl App {
                 let muted = player.state().muted;
                 player.set_muted(!muted);
             }
-            // Handled above.
-            _ => {}
+            // Handled above, before the player is needed: listing them keeps this match checked by
+            // the compiler when a new action is added.
+            Action::OpenDialog
+            | Action::AddDialog
+            | Action::SubtitleDialog
+            | Action::OpenFiles(_)
+            | Action::AddFiles(_)
+            | Action::PlayIndex { .. }
+            | Action::Next
+            | Action::Prev
+            | Action::RemoveAt { .. }
+            | Action::MoveItem { .. }
+            | Action::ClearPlaylist
+            | Action::ClearHistory
+            | Action::ToggleShuffle
+            | Action::CycleRepeat
+            | Action::TogglePlaylistPanel
+            | Action::LoadSubtitleAfterOpen(_)
+            | Action::ToggleFullscreen
+            | Action::ExitFullscreen => {}
         }
     }
 }
@@ -424,11 +491,13 @@ impl eframe::App for App {
                 match event {
                     PlayerEvent::Error(text) => {
                         self.notice = Some(text);
-                        // The file being opened could not be played: do not keep offering it.
-                        if let Some(name) = self.opening.take()
-                            && self.settings.remove_recent(&name)
-                        {
-                            settings_changed = true;
+                        // The file being opened could not be played: do not keep offering it, and
+                        // do not let a queued subtitle attach to whatever opens next.
+                        if let Some(name) = self.opening.take() {
+                            self.pending_subtitle = None;
+                            if self.settings.remove_recent(&name) {
+                                settings_changed = true;
+                            }
                         }
                     }
                     PlayerEvent::FileLoaded => file_loaded = true,
@@ -470,8 +539,9 @@ impl eframe::App for App {
             {
                 self.persist();
             }
-            if let Some(next) = self.playlist.on_end_of_file() {
-                self.play(&next, false);
+            match self.playlist.on_end_of_file() {
+                Some(next) => self.play(&next, false),
+                None => self.finished = true,
             }
         }
         let state = self.player.as_ref().ok().map(Player::state);

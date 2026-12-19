@@ -6,7 +6,12 @@ mod ui;
 
 fn main() -> eframe::Result {
     // Files given on the command line (also what "Open with" passes) start playing at once.
-    let files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
+    let files: Vec<std::path::PathBuf> = std::env::args_os()
+        .skip(1)
+        .filter(|arg| !arg.to_string_lossy().starts_with('-')) // flags such as --help are not files
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_file()) // nothing to play for folders or paths that do not exist
+        .collect();
     let options = eframe::NativeOptions {
         // The mpv render API draws through OpenGL, so the glow renderer is required.
         renderer: eframe::Renderer::Glow,

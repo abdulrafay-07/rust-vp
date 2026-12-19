@@ -2,6 +2,12 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (UI follow-ups from A's review #26/#33, the rest)
+**Merged before:** #34 (speed menu and keys, playlist after-removal fixes, menu follow-ups).
+**Done (PR):** shortcut keys now only fire without Ctrl/Alt (Ctrl+O and Ctrl+A stay); AddFiles no longer decides from `state().file` alone: it considers a file being opened and a `finished` flag (the last file ended with nothing after it); Next/Prev/click do nothing when the player did not start; Prev restarts the file when more than 3 s in; command-line flags and non-files are filtered at start-up, dropped folders are skipped; Shift+drop adds to the playlist instead of replacing it; playlist row actions carry the path they were drawn for and are ignored if the row changed in the same frame; a subtitle queued for a video that fails to open is dropped; the second `match` on `Action` is exhaustive (new actions now fail to compile until handled).
+**Not done:** folder expansion (reading a directory needs a background thread); `\\?\`-style / case-insensitive path keys for resume.
+**A is out of usage right now; nothing of A's is open.**
+
 ## 2026-12-19 — Claude B (M2: speed control; follow-ups of A's reviews #26 and #33)
 **Human B's Windows test of the build with #29/#31/#32:** tracks, subtitles (menu, "Off", loading a file by dialog and by drag-and-drop) and the GPU label all work; the current audio/subtitle track is shown by a blue highlight (not a tick); no speed control existed. Human A's Claude has hit its usage limit for now.
 **Done (PR):** **Speed menu** (0.25x to 4x, current one highlighted) and keys `[` slower, `]` faster, `=` back to 1x. Playlist logic fixes for the "current entry was removed" state: select / add while shuffling no longer replay played entries, move re-derives the follower, set_shuffle clears the marker, prev goes to the entry before the removed place (A's #33 items 8-11), 8 more tests. Menus: audio "Automatic" is highlighted when active; a subtitle dropped together with a video loads for the NEW video after it has loaded; the decoder label only shows for files with a picture and says "CPU" only after 2 s; long track names are cut at 60 characters; `idx` added to subtitle extensions; the controls row wraps and the bar sizes to its content, minimum window width back to 640 px; the stray `, )` in a test removed.
