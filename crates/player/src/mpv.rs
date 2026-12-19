@@ -73,12 +73,10 @@ struct Api {
 /// Looks up one function in `lib`. `T` must be the function pointer type that matches the C
 /// signature of `name` in `client.h`.
 fn symbol<T: Copy>(lib: &Library, name: &str) -> Result<T, PlayerError> {
-    let mut bytes = Vec::with_capacity(name.len() + 1);
-    bytes.extend_from_slice(name.as_bytes());
-    bytes.push(0);
     // SAFETY: every call site picks `T` to match the C signature of `name` in client.h. The copied
-    // pointer is only called while `lib` stays loaded, which `Api::_lib` guarantees.
-    let found = unsafe { lib.get::<T>(&bytes) }.map_err(|e| {
+    // pointer is only called while `lib` stays loaded, which `Api::_lib` guarantees. libloading
+    // adds the trailing NUL to the name itself.
+    let found = unsafe { lib.get::<T>(name.as_bytes()) }.map_err(|e| {
         PlayerError::Mpv(format!(
             "{DLL_NAME} has no function {name} (is it the right version?): {e}"
         ))

@@ -13,7 +13,9 @@ an `--ignored` test that needs `RUST_VP_TEST_LIBMPV=<full path to libmpv-2.dll>`
 **Supersedes in the entry below:** the `mpv.lib` recipe and the `libmpv2` LGPL-2.1 licence exception
 are **no longer needed** (B: no `mpv.lib` step and no `cargo deny` exception in CI). The libmpv pin
 and the mirror plan are unchanged. New dependency: `libloading 0.9` (ISC, already allowed in `deny.toml`).
-**Not compiled yet** (no Rust on A's PC): CI is the first build; compile errors → issue `to:A`.
+**Build check:** A has no Rust toolchain, so B built it locally and found one compile error in
+`symbol()` (issue #9: libloading adds the trailing NUL itself). Fixed by passing `name.as_bytes()`.
+B reports clippy `-D warnings` clean and tests passing with exactly that change.
 **Needs from B:** the dev-build artifact must ship `libmpv-2.dll` next to `rust-vp.exe`, and B's UI
 must show `Player::new` errors (`LibMpvMissing` etc.) instead of unwrapping. CONTEXT.md is now
 revision 5 (tier 2: needs B's approval).
