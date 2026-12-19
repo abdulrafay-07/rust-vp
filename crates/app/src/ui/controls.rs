@@ -3,7 +3,7 @@
 use eframe::egui;
 use rust_vp_player::PlaybackState;
 
-use super::actions::{Action, fraction_to_seconds};
+use super::actions::{Action, seek_commit};
 
 /// `m:ss`, or `h:mm:ss` from one hour up. Unknown/negative/NaN counts as zero.
 pub fn format_time(seconds: f64) -> String {
@@ -12,7 +12,14 @@ pub fn format_time(seconds: f64) -> String {
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
-pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>) -> Vec<Action> {
+/// What the controls bar remembers between frames.
+#[derive(Default)]
+pub struct ControlsState {
+    /// Position (0..=1) shown while the user drags the seek bar; the real seek is sent on release.
+    pub seek_preview: Option<f32>,
+}
+
+pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut ControlsState) -> Vec<Action> {
     let mut actions = Vec::new();
     let default = PlaybackState::default();
     let st = state.unwrap_or(&default);
@@ -21,17 +28,21 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>) -> Vec<Action> {
     // duration == 0.0 means "unknown / nothing loaded" (player contract).
     let can_seek = loaded && st.duration > 0.0;
 
-    let mut fraction = if st.duration > 0.0 { (st.position / st.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let live = if st.duration > 0.0 { (st.position / st.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let mut fraction = ctl.seek_preview.unwrap_or(live);
     let mut volume = st.volume as f32;
 
     ui.add_space(6.0);
     ui.spacing_mut().slider_width = ui.available_width() - 110.0;
     ui.horizontal(|ui| {
-        ui.label(format_time(st.position));
+        ui.label(format_time(f64::from(fraction) * st.duration));
         let seek = ui.add_enabled(can_seek, egui::Slider::new(&mut fraction, 0.0..=1.0).show_value(false));
         if seek.changed() {
-            actions.push(Action::SeekTo(fraction_to_seconds(fraction, st.duration)));
+            ctl.seek_preview = Some(fraction);
         }
+        let (preview, to_send) = seek_commit(ctl.seek_preview, seek.is_pointer_button_down_on(), st.duration);
+        ctl.seek_preview = preview;
+        actions.extend(to_send.map(Action::SeekTo));
         ui.label(format_time(st.duration));
     });
     ui.horizontal(|ui| {

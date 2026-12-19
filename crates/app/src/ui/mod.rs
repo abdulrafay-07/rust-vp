@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui;
-use rust_vp_player::{Player, PlayerError, PlayerEvent};
+use rust_vp_player::{Player, PlayerError, PlayerEvent, VOLUME_MAX, VOLUME_MIN};
 
 use actions::{Action, VIDEO_EXTENSIONS};
 
@@ -29,13 +29,13 @@ pub struct App {
     notice: Option<String>,
     /// Receives the file chosen in the open dialog (`None` = cancelled).
     dialog: Option<Receiver<Option<PathBuf>>>,
-    fullscreen: bool,
+    controls: controls::ControlsState,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
-        Self { player: Player::new(cc), notice: None, dialog: None, fullscreen: false }
+        Self { player: Player::new(cc), notice: None, dialog: None, controls: controls::ControlsState::default() }
     }
 
     /// Opens the system file dialog on a worker thread (a dialog on the UI thread would freeze the window).
@@ -76,7 +76,8 @@ impl App {
     fn input_actions(ctx: &egui::Context) -> Vec<Action> {
         let mut out = Vec::new();
         ctx.input(|i| {
-            for file in &i.raw.dropped_files {
+            // Several files at once: open the first only (a playlist comes in milestone 2).
+            if let Some(file) = i.raw.dropped_files.first() {
                 out.push(Action::Open(file.path().to_path_buf()));
             }
         });
@@ -98,18 +99,22 @@ impl App {
         out
     }
 
-    fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
-        self.fullscreen = on;
+    /// Read from the window itself: the OS can change it (maximise, window-manager shortcuts).
+    fn is_fullscreen(ctx: &egui::Context) -> bool {
+        ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+    }
+
+    fn set_fullscreen(ctx: &egui::Context, on: bool) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
     }
 
     fn apply(&mut self, ctx: &egui::Context, action: Action) {
         // Window-level actions work even when the player failed to start.
         match action {
-            Action::ToggleFullscreen => return self.set_fullscreen(ctx, !self.fullscreen),
+            Action::ToggleFullscreen => return Self::set_fullscreen(ctx, !Self::is_fullscreen(ctx)),
             Action::ExitFullscreen => {
-                if self.fullscreen {
-                    self.set_fullscreen(ctx, false);
+                if Self::is_fullscreen(ctx) {
+                    Self::set_fullscreen(ctx, false);
                 }
                 return;
             }
@@ -117,6 +122,8 @@ impl App {
             _ => {}
         }
         let Ok(player) = &mut self.player else { return };
+        // Keys must not poke the player when nothing is loaded (the buttons are greyed out then).
+        let loaded = player.state().file.is_some();
         match action {
             Action::Open(path) => {
                 self.notice = None;
@@ -124,14 +131,15 @@ impl App {
                     self.notice = Some(e.to_string());
                 }
             }
-            Action::TogglePause => player.toggle_pause(),
-            Action::Stop => player.stop(),
-            Action::SeekTo(seconds) => player.seek_to(seconds),
-            Action::SeekBy(delta) => player.seek_by(delta),
-            Action::SetVolume(percent) => player.set_volume(percent),
+            Action::TogglePause if loaded => player.toggle_pause(),
+            Action::Stop if loaded => player.stop(),
+            Action::SeekTo(seconds) if loaded => player.seek_to(seconds),
+            Action::SeekBy(delta) if loaded => player.seek_by(delta),
+            Action::TogglePause | Action::Stop | Action::SeekTo(_) | Action::SeekBy(_) => {}
+            Action::SetVolume(percent) => player.set_volume(percent.clamp(VOLUME_MIN, VOLUME_MAX)),
             Action::VolumeBy(delta) => {
                 let volume = player.state().volume;
-                player.set_volume(volume + delta);
+                player.set_volume((volume + delta).clamp(VOLUME_MIN, VOLUME_MAX));
             }
             Action::ToggleMute => {
                 let muted = player.state().muted;
@@ -174,10 +182,10 @@ impl eframe::App for App {
             });
         }
 
-        if !self.fullscreen {
+        if !Self::is_fullscreen(&ctx) {
             egui::Panel::bottom("controls")
                 .exact_size(64.0)
-                .show(ui, |ui| pending.extend(controls::show(ui, state.as_ref())));
+                .show(ui, |ui| pending.extend(controls::show(ui, state.as_ref(), &mut self.controls)));
         }
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::BLACK)).show(ui, |ui| {

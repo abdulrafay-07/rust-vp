@@ -29,9 +29,30 @@ pub fn fraction_to_seconds(fraction: f32, duration: f64) -> f64 {
     if duration > 0.0 && duration.is_finite() { f64::from(fraction).clamp(0.0, 1.0) * duration } else { 0.0 }
 }
 
+/// Seek-bar dragging: while the pointer is down we only *preview* the position; one seek is sent when
+/// it is released (dozens of seeks per second would make the picture stutter).
+/// Returns `(new preview, seek to send in seconds)`.
+pub fn seek_commit(preview: Option<f32>, pointer_down: bool, duration: f64) -> (Option<f32>, Option<f64>) {
+    match preview {
+        Some(fraction) if !pointer_down => (None, Some(fraction_to_seconds(fraction, duration))),
+        other => (other, None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::fraction_to_seconds;
+    use super::{fraction_to_seconds, seek_commit};
+
+    #[test]
+    fn dragging_previews_without_seeking() {
+        assert_eq!(seek_commit(Some(0.25), true, 100.0), (Some(0.25), None));
+    }
+
+    #[test]
+    fn releasing_sends_exactly_one_seek() {
+        assert_eq!(seek_commit(Some(0.25), false, 100.0), (None, Some(25.0)));
+        assert_eq!(seek_commit(None, false, 100.0), (None, None));
+    }
 
     #[test]
     fn fraction_maps_onto_duration() {
