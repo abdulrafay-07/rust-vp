@@ -4,8 +4,23 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    /// Pick files in the system dialog; they replace the playlist and the first one plays.
     OpenDialog,
-    Open(PathBuf),
+    /// Pick files in the system dialog; they are appended to the playlist.
+    AddDialog,
+    /// Replace the playlist with these files and play the first.
+    OpenFiles(Vec<PathBuf>),
+    /// Append files to the playlist (plays the first one if nothing is playing).
+    AddFiles(Vec<PathBuf>),
+    PlayIndex(usize),
+    Next,
+    Prev,
+    RemoveAt(usize),
+    MoveItem { from: usize, to: usize },
+    ClearPlaylist,
+    ToggleShuffle,
+    CycleRepeat,
+    TogglePlaylistPanel,
     TogglePause,
     Stop,
     SeekTo(f64),

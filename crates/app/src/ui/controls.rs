@@ -4,6 +4,7 @@ use eframe::egui;
 use rust_vp_player::PlaybackState;
 
 use super::actions::{Action, seek_commit};
+use crate::playlist::Repeat;
 
 /// `m:ss`, or `h:mm:ss` from one hour up. Unknown/negative/NaN counts as zero.
 pub fn format_time(seconds: f64) -> String {
@@ -19,7 +20,15 @@ pub struct ControlsState {
     pub seek_preview: Option<f32>,
 }
 
-pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut ControlsState) -> Vec<Action> {
+/// What the controls need to know about the playlist.
+pub struct PlaylistInfo {
+    pub has_items: bool,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    pub panel_open: bool,
+}
+
+pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut ControlsState, list: &PlaylistInfo) -> Vec<Action> {
     let mut actions = Vec::new();
     let default = PlaybackState::default();
     let st = state.unwrap_or(&default);
@@ -59,13 +68,18 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
         if ui.add_enabled(has_player, egui::Button::new("Open")).clicked() {
             actions.push(Action::OpenDialog);
         }
+        if ui.add_enabled(has_player && list.has_items, egui::Button::new("Prev")).clicked() {
+            actions.push(Action::Prev);
+        }
         if ui.add_enabled(loaded, egui::Button::new(if st.paused { "Play" } else { "Pause" })).clicked() {
             actions.push(Action::TogglePause);
         }
         if ui.add_enabled(loaded, egui::Button::new("Stop")).clicked() {
             actions.push(Action::Stop);
         }
-        // Prev / Next arrive with the playlist (milestone 2).
+        if ui.add_enabled(has_player && list.has_items, egui::Button::new("Next")).clicked() {
+            actions.push(Action::Next);
+        }
         ui.add_space(12.0);
         if ui.add_enabled(has_player, egui::Button::new(if st.muted { "Unmute" } else { "Mute" })).clicked() {
             actions.push(Action::ToggleMute);
@@ -79,6 +93,15 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
             vol.surrender_focus();
         }
         ui.label(format!("{:.0}%", st.volume));
+        if ui.selectable_label(list.shuffle, "Shuffle").clicked() {
+            actions.push(Action::ToggleShuffle);
+        }
+        if ui.button(list.repeat.label()).clicked() {
+            actions.push(Action::CycleRepeat);
+        }
+        if ui.selectable_label(list.panel_open, "Playlist").clicked() {
+            actions.push(Action::TogglePlaylistPanel);
+        }
         if ui.button("Fullscreen").clicked() {
             actions.push(Action::ToggleFullscreen);
         }
