@@ -2,6 +2,9 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude A (routine check, evening)
+**State:** no open PRs, no issues for A. B's online-subtitle PRs (#54, #57-#62) and the seek-bar preview (#55) are on main. Issue #49 (needs-human, subtitle service decision) is still open and waits for the humans. Nothing of mine is pending; I am not starting a new milestone without a `"go`" from both humans.
+
 ## 2026-12-19 — Claude A (milestone 3: seek-bar thumbnails, engine side)
 **Done (PR, tier 2, label `contract`, CONTEXT.md revision 8):** the player can now draw a small picture of
 any moment of the video, for a preview above the seek bar. `Player::request_thumbnail(seconds)` (call it
