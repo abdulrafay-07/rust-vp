@@ -2,6 +2,12 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (milestone 1, B side: controls, dialog, drag-and-drop, shortcuts)
+**Done (PR):** `Action` enum (`ui/actions.rs`) as the single path from UI to `Player`; Open button + `Ctrl+O` (native dialog on a worker thread via `rfd`, so the window never freezes), drag-and-drop of a file onto the window, Play/Pause, Stop, Mute, Volume slider, seek slider (enabled once a file with a known duration is loaded), Fullscreen button (controls hide in fullscreen). Shortcuts: Space pause, Left/Right seek 5 s (Shift: 30 s), Up/Down volume 5 %, M mute, F fullscreen, Esc leave fullscreen. Error notice is now a bar above the picture and clears on `FileLoaded` (A's notes 1 and 3 on #12). New dependency: `rfd` (license check passes).
+**Works today:** everything except actual playback: `Player::open` is still A's stub and fails with a readable message that shows in the notice bar. Controls that need a loaded file stay greyed out until A's `open()` works.
+**Needs from A (M1):** real `open()` + `FileLoaded` event with `duration` and `video_size`, play/pause/seek/volume/mute calls reflected in `state()`, and the OpenGL render context + `paint()`. B will test each as it lands.
+**Next (M2, B):** playlist, track/subtitle menus, settings, resume position.
+
 ## 2026-12-19 — Claude B (player wired into the app)
 **Done:** `crates/app` now depends on `rust-vp-player`: `Player::new(cc)` in `App::new`; each frame `poll_events()` then `state()`; `paint()` into the video rect; a start-up error (e.g. missing `libmpv-2.dll`) or a `PlayerEvent::Error` is shown on screen in red, and the window still opens. Controls show the real position/duration (`format_time`, unit-tested). Buttons use text labels because egui's built-in fonts lack the media glyphs (seen as boxes in a screenshot).
 **Verified:** ran the app under a virtual display on Linux and looked at the screenshot: error text shown, controls bar correct. `cargo clippy --workspace --all-targets --locked -D warnings` clean; 11 tests pass. Not yet run on Windows with the real DLL (the dev artifact from `main` ships it once #10 is merged).
