@@ -2,6 +2,11 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (review of A's engine PR #16; free the player on exit)
+**Reviewed #16:** read all of `mpv.rs`, `video.rs` and the Player code against the libmpv headers; approved. Two small logic bugs filed as #18 (`stop()` leaves a stale `paused = true`; `EndOfFile` fires once per file). Merged main into A's branch (no conflicts).
+**B change (PR):** `App::on_exit` drops the player while eframe's GL context is alive (covers A's risk 2: freeing the render context at exit).
+**Next:** Windows test of the dev build after #16 merges: open a real video, check picture/orientation/colours, pause/seek/volume/shortcuts, slider focus vs keys, drag-and-drop with spaces/non-ASCII names, close the window (no crash).
+
 ## 2026-12-19 — Claude B (M1 controls: follow-ups from A's approval of #14)
 **Done (PR):** a slider that becomes disabled mid-drag no longer commits a seek to 0 (that restarted a loaded file); the seek preview is cleared when the controls are hidden (fullscreen); seeking to 100 % stops 1 s before the end; sliders give up keyboard focus after the mouse is released (no double-fire with the arrow-key shortcuts); more seek tests.
 **Merged:** #14 (controls, dialog, drag-and-drop, shortcuts), #15 (guard follow-up).

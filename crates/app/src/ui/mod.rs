@@ -151,6 +151,12 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Frees the player (and libmpv's OpenGL render context) now, while eframe's GL context is still
+    /// alive. Dropping it later, after eframe has destroyed its GL objects, could crash on exit.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.player = Err(PlayerError::NoGlContext); // placeholder: the window is closing
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
