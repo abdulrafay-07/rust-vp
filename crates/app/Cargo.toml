@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 # glow (OpenGL) renderer is REQUIRED: Claude A's mpv render context needs the GL context.
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+rust-vp-player = { path = "../player" }
 
 [lints.clippy]
 unwrap_used = "deny"
