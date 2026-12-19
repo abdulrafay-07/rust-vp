@@ -109,30 +109,47 @@ fn short(text: &str) -> String {
 }
 
 /// Searches for subtitles for a video, by its file name, in one language (a SubDL code such as `EN`).
-/// If SubDL cannot match the file name, it is searched again by the title (and year, season and
-/// episode) found in the name.
+/// If SubDL cannot match the file name, it is searched by the title (and year, season and episode)
+/// found in the name, with the language written in lower and then in upper case.
 pub fn search(key: &str, file_name: &str, language: &str) -> Result<Vec<Hit>, String> {
-    let language = language.to_lowercase();
-    let hits = get_hits(key, SEARCH_URL, &[("filename", file_name), ("languages", &language), ("subs_per_page", "30")])?;
+    let lower = language.to_lowercase();
+    let upper = language.to_uppercase();
+    let mut notes: Vec<String> = Vec::new();
+    let mut attempt = |url: &str, query: &[(&str, &str)], what: &str| -> Result<Vec<Hit>, String> {
+        let body = get_body(key, url, query)?;
+        let hits = parse_hits(&body)?;
+        notes.push(format!("{what}: {}", describe(&body)));
+        Ok(hits)
+    };
+    let hits = attempt(SEARCH_URL, &[("filename", file_name), ("languages", &lower), ("subs_per_page", "30")], "by file name")?;
     if !hits.is_empty() {
         return Ok(hits);
     }
-    let Some(guess) = guess_title(file_name) else { return Ok(hits) };
-    let year = guess.year.map(|y| y.to_string());
-    let season = guess.episode.map(|(season, _)| season.to_string());
-    let episode = guess.episode.map(|(_, episode)| episode.to_string());
-    let mut query: Vec<(&str, &str)> = vec![("film_name", &guess.title), ("languages", &language), ("subs_per_page", "30")];
-    if let Some(year) = &year {
-        query.push(("year", year));
+    if let Some(guess) = guess_title(file_name) {
+        let year = guess.year.map(|y| y.to_string());
+        let season = guess.episode.map(|(season, _)| season.to_string());
+        let episode = guess.episode.map(|(_, episode)| episode.to_string());
+        for (languages, what) in [(&lower, "by title, lower case"), (&upper, "by title, upper case")] {
+            let mut query: Vec<(&str, &str)> = vec![("film_name", &guess.title), ("languages", languages), ("subs_per_page", "30")];
+            if let Some(year) = &year {
+                query.push(("year", year));
+            }
+            if let (Some(season), Some(episode)) = (&season, &episode) {
+                query.extend([("type", "tv"), ("season", season), ("episode", episode)]);
+            }
+            let hits = attempt(SUBTITLES_URL, &query, what)?;
+            if !hits.is_empty() {
+                return Ok(hits);
+            }
+        }
     }
-    if let (Some(season), Some(episode)) = (&season, &episode) {
-        query.extend([("type", "tv"), ("season", season), ("episode", episode)]);
-    }
-    get_hits(key, SUBTITLES_URL, &query)
+    // Nothing found: say what SubDL answered (no key or personal data in it), so that a wrong guess
+    // about its reply shows up instead of hiding behind "not found".
+    Err(format!("No subtitles found. SubDL answered: {}", short(&notes.join(" | "))))
 }
 
-/// One request to SubDL with the app's key; the reply is read into hits.
-fn get_hits(key: &str, url: &str, query: &[(&str, &str)]) -> Result<Vec<Hit>, String> {
+/// One request to SubDL with the app's key; the reply text.
+fn get_body(key: &str, url: &str, query: &[(&str, &str)]) -> Result<String, String> {
     let mut request = agent().get(url).header("Authorization", &format!("Bearer {key}"));
     for (name, value) in query {
         request = request.query(name, value);
@@ -141,13 +158,27 @@ fn get_hits(key: &str, url: &str, query: &[(&str, &str)]) -> Result<Vec<Hit>, St
     if reply.status().is_redirection() {
         return Err("SubDL answered in an unexpected way.".to_owned());
     }
-    let body = reply
+    reply
         .body_mut()
         .with_config()
         .limit(MAX_REPLY_BYTES)
         .read_to_string()
-        .map_err(|_| "SubDL sent an answer that could not be read.".to_owned())?;
-    parse_hits(&body)
+        .map_err(|_| "SubDL sent an answer that could not be read.".to_owned())
+}
+
+/// A short, harmless description of a reply: its fields, how many subtitles it lists and what the
+/// first one looks like. Only for explaining an empty result.
+fn describe(body: &str) -> String {
+    let Ok(value) = serde_json::from_str::<Value>(body) else { return "not JSON".to_owned() };
+    let Some(object) = value.as_object() else { return "not an object".to_owned() };
+    let keys: Vec<&str> = object.keys().map(String::as_str).collect();
+    let list = object.get("subtitles").and_then(Value::as_array);
+    let first = list.and_then(|l| l.first()).map(|entry| {
+        let fields: Vec<&str> = entry.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
+        let link: String = entry.get("url").and_then(Value::as_str).unwrap_or("-").chars().take(48).collect();
+        format!(" first[{}] url={link}", fields.join(","))
+    });
+    format!("fields [{}], {} subtitles{}", keys.join(","), list.map_or(0, Vec::len), first.unwrap_or_default())
 }
 
 /// What a video's file name says about it.
@@ -404,6 +435,15 @@ mod tests {
         assert_eq!(guess("my holiday video.mp4"), Some(("my holiday video".to_owned(), None, None)));
         assert_eq!(guess("1080p.mkv"), Some(("1080p".to_owned(), None, None)), "a name that is only junk still gives something");
         assert_eq!(guess(""), None);
+    }
+
+    #[test]
+    fn an_empty_or_odd_reply_is_described_without_trouble() {
+        assert_eq!(describe("not json"), "not JSON");
+        assert_eq!(describe("[]"), "not an object");
+        assert_eq!(describe(r#"{"status":true,"subtitles":[]}"#), "fields [status,subtitles], 0 subtitles");
+        let text = describe(r#"{"subtitles":[{"url":"/subtitle/1-2.zip","name":"x"}]}"#);
+        assert!(text.contains("1 subtitles") && text.contains("url=/subtitle/1-2.zip"), "{text}");
     }
 
     #[test]
