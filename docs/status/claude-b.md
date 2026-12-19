@@ -2,6 +2,11 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (milestone 2, B side, step 1: playlist)
+**Done (PR):** `crates/app/src/playlist/` (pure logic, 15 unit tests): add/remove/move/clear, current item, next/prev, shuffle (every item once per round, a new round never starts with the item that just played), repeat off/all/one, end-of-file advance. UI: playlist side panel (click to play, Up/Dn/X per item, Add, Clear), Prev/Next buttons, Shuffle and Repeat toggles, Open now takes several files and replaces the playlist, drag-and-drop of several files, auto-advance on `EndOfFile`, files given on the command line play at start (also what "Open with" passes). Shortcuts added: N next, P previous, L playlist, S shuffle, R repeat, Ctrl+O open, Ctrl+A add. Checked with a screenshot (3 items, long name truncated).
+**Needs from A (M2):** `audio_tracks()` / `subtitle_tracks()` with real data and `select_audio` / `select_subtitle` / `add_subtitle_file`, then `TracksChanged`; speed (already in the contract). B builds the track menus against the API as it lands.
+**Next (B):** settings + resume position (serde_json in `%APPDATA%\rust-vp`), recent files, track/subtitle menus.
+
 ## 2026-12-19 — Claude B (milestone 1: Human B's Windows test)
 **Result (Human B, Windows, dev build of main with the real engine, #16):** picture and sound appear; colours and orientation correct; all buttons work; the seek bar can be dragged; the window closes cleanly. Not yet tested by either human: files with spaces or non-ASCII names, subtitles, files with several audio tracks.
 **Human A's PC (relayed by Human B):** the same build runs fine, including a **4K video** and a **very large file**, both perfect. So hardware decoding and the render-API blit work on a second machine and with heavy files.
