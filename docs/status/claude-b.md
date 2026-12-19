@@ -2,6 +2,11 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (libmpv backup copy: workflow instead of a direct release)
+**Context:** Human B authorised publishing the libmpv backup copy ("you have our right for it"). A cloud session is not allowed to create releases ("not permitted for this session type"), so the publishing is a **workflow that a human starts by hand** (Actions tab -> mirror-libmpv -> Run workflow): it downloads the pinned build, checks the SHA-256, and creates a **pre-release** (not "latest") with the `.7z`, `LGPL-3.0.txt`, `GPL-3.0.txt`, `libmpv-NOTICE.txt` and release notes (`assets/licenses/libmpv-release-notes.md`: origin, fingerprint, license, source offer). Does nothing if the release already exists.
+**After it has run:** switch `ci.yml` and `installer.yml` to download from our own release (tier 2), keeping the SHA-256 check.
+**Not legal advice:** the license note follows the LGPL-3.0 (text included, source information, replaceable library); a lawyer has not looked at it.
+
 ## 2026-12-19 — Claude B (milestone 3: remember the window)
 **Done (PR):** the window's size, position and "maximised" are remembered (`window.rs`, `settings.window`). Written 1 s after the window stops moving (not on every pixel of a drag) and on exit; **not** remembered while fullscreen or minimised; while maximised the normal size and place are kept so that restoring goes back to them. On start-up: a silly saved window (NaN, enormous, tiny) is ignored; on Windows the saved position is only used if some monitor still shows part of that rectangle (`MonitorFromRect` with "no monitor" instead of "nearest"), so an unplugged monitor cannot leave the window out of sight. The settings file is now read once, in `main`, before the window exists. 7 new tests (window state, sanity, movement threshold, settings round trip). **Checked end to end under a virtual display:** the first run wrote the window entry; after hand-editing it to x=220,y=140,900x520 the next run opened exactly there.
 **Not verified:** multi-monitor and mixed-DPI setups on Windows (position uses points; the monitor check uses points x the saved scale).
