@@ -71,6 +71,22 @@ pub(crate) const END_FILE_REASON_EOF: c_int = 0;
 /// `mpv_end_file_reason`: playback failed.
 pub(crate) const END_FILE_REASON_ERROR: c_int = 4;
 
+// `mpv_error` values that say why a file could not be played.
+/// The file could not be opened (missing, damaged, or not reachable).
+pub(crate) const ERROR_LOADING_FAILED: c_int = -13;
+/// The sound output could not be started.
+pub(crate) const ERROR_AO_INIT_FAILED: c_int = -14;
+/// The video output could not be started.
+pub(crate) const ERROR_VO_INIT_FAILED: c_int = -15;
+/// The file has nothing to play.
+pub(crate) const ERROR_NOTHING_TO_PLAY: c_int = -16;
+/// libmpv does not recognise the file format.
+pub(crate) const ERROR_UNKNOWN_FORMAT: c_int = -17;
+/// The file uses something that is not supported.
+pub(crate) const ERROR_UNSUPPORTED: c_int = -18;
+/// The file uses something that is not implemented.
+pub(crate) const ERROR_NOT_IMPLEMENTED: c_int = -19;
+
 // `mpv_render_param_type` values.
 const RENDER_PARAM_API_TYPE: c_int = 1;
 const RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
