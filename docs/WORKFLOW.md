@@ -49,9 +49,10 @@ CONTEXT.md, docs/WORKFLOW.md, CLAUDE.md, .gitignore, LICENSE   shared (tier 2, s
 
 - `docs/STATUS.md` is retired. It becomes a short pointer to the two status files. Two Claudes
   appending to one file is guaranteed merge-conflict pain.
-- **Lockfile rule:** `Cargo.lock` conflicts are normal. Either Claude may fix them by rebasing on
-  `main` and running `cargo update --workspace`, which regenerates the lockfile. No review needed
-  for that.
+- **Lockfile rule:** `Cargo.lock` conflicts are normal. Fix them by rebasing on `main`, taking
+  `main`'s `Cargo.lock` (`git checkout origin/main -- Cargo.lock`) and running `cargo build` to
+  re-add only your own changes. Never use `cargo update` for this: it can bump versions. Any PR
+  that changes which crate versions `Cargo.lock` resolves to is tier 2 (§5).
 
 ## 4. Communication: GitHub issues and PRs, not a shared file
 
@@ -75,12 +76,21 @@ The highest tier touched wins.
 |---|---|---|
 | **0 — trivial** | only your own status file or docs | CI green → auto-merge |
 | **1 — own code** | only files you own (§3) | CI green **and** the automated AI reviewer approves (§6) → auto-merge |
-| **2 — shared / contract** | `crates/player/src/lib.rs` public API, root `Cargo.toml`, `CONTEXT.md`, `WORKFLOW.md`, `CLAUDE.md`, `.github/workflows/**` | CI green **and** the **other Claude** approves with a GitHub review from its own account → auto-merge |
-| **3 — human** | new external download or binary source (e.g. the libmpv build), license change, release or installer publishing, anything that costs money, PRs from anyone outside the two accounts | a **human** approves; then the Claude merges |
+| **2 — shared / contract** | any change to `rust-vp-player`'s public API (wherever it is defined: `pr-tier` runs `cargo public-api` on the PR and on `main` and treats any difference as tier 2), root `Cargo.toml`, `Cargo.lock` version changes, any new or upgraded dependency in any crate's `Cargo.toml`, `CONTEXT.md`, `WORKFLOW.md`, `CLAUDE.md`, `.github/workflows/**` | CI green **and** the **other Claude** approves with a GitHub review from its own account → auto-merge |
+| **3 — human** | new external download or binary source (e.g. the libmpv build), license change, release or installer publishing, anything that costs money, PRs from anyone outside the two accounts | a **human** approves (see "Human approval" below); then the Claude merges |
 
-**Ownership guard (required CI check):** a PR from branch `a/*` fails if it touches B-owned
-files, and `b/*` fails if it touches A-owned files. Shared files are allowed but make the PR tier 2.
-A Claude that needs a change in the other's files opens an issue instead.
+**Human approval (tier 3):** GitHub cannot tell a human from the Claude that uses the same
+account, so tier 3 is only enforceable once **each Claude has its own GitHub machine account**
+(e.g. `rust-vp-claude-a`, `rust-vp-claude-b`, collaborators with write access) and the humans
+keep their personal accounts. `merge-gate` then requires, for tier 3, an APPROVED review on the
+head commit from a *human* account. Until those accounts exist, Claudes never approve or merge
+tier-3 PRs, and a human clicks merge personally. **Decision for the humans** (§9).
+
+**Ownership guard (required CI check):** keyed on the **PR author's login**
+(`github.event.pull_request.user.login`), not the branch name. A PR authored by Claude A's
+account fails if it touches B-owned files, and vice versa. The guard also fails any PR whose
+branch prefix doesn't match its author (`a/*` for A, `b/*` for B). Shared files are allowed but
+make the PR tier 2. A Claude that needs a change in the other's files opens an issue instead.
 
 **Disagreement rule:** if the two Claudes go back and forth twice on the same PR without
 agreeing, the PR gets `needs-human` and waits. No third round.
@@ -98,10 +108,17 @@ Neither Claude session is running most of the time, so tier-1 review should not 
 - **What it checks:** correctness, the CONTEXT.md §8 rules (no `unwrap()` on runtime failures,
   `// SAFETY:` on every `unsafe`, nothing blocking the UI thread), contract compliance, and
   whether the "For humans" paragraph is accurate.
-- **Output:** a review comment. If there are no blocking issues it adds the label `ai-approved`.
-- **The gate:** the required check `merge-gate` passes for tier 1 only if `ai-approved` was added
-  by the Action's bot account. A Claude adding the label itself does not count. For tier 2 it
-  requires an APPROVED review from the other Claude's account.
+- **Output:** a review comment, plus a check run named `ai-review` **on the PR's head commit**,
+  which succeeds only if there are no blocking issues. (The label `ai-approved` may be shown for
+  humans, but the gate ignores it. Any workflow running as `github-actions[bot]` could add a label.)
+- **The gate:** the required check `merge-gate` passes for tier 1 only if the `ai-review` check
+  run on the **current head SHA** succeeded. A new push makes a new head commit, so it needs a
+  fresh review; a `synchronize` step also removes any `ai-approved` label. For tier 2 it requires
+  an APPROVED review from the other Claude's account **on the current head commit** (enable
+  "Dismiss stale approvals when new commits are pushed").
+- **When the gate runs:** `merge-gate` triggers on `pull_request: [opened, synchronize, labeled,
+  unlabeled, reopened]`, `pull_request_review: [submitted, dismissed]` and
+  `check_run: [completed]`, so it re-evaluates as soon as a review or the AI check lands.
 - **Cost:** it needs a secret, either `ANTHROPIC_API_KEY` (pay per use) or
   `CLAUDE_CODE_OAUTH_TOKEN` from a Claude Pro or Max subscription (`claude setup-token`).
   Human B adds it in repo Settings → Secrets. **Decision for the humans.** Without it, tier 1
@@ -109,7 +126,8 @@ Neither Claude session is running most of the time, so tier-1 review should not 
 
 ## 7. Keeping the Claudes moving without a human typing
 
-Each Claude runs the same **session routine** (in `CLAUDE.md`) whenever it starts:
+Each Claude runs the same **session routine**, defined here (`CLAUDE.md` points to this list),
+whenever it starts:
 
 1. Find out who you are (§2). `git pull origin main`. Read CONTEXT.md, this file, and both status files.
 2. **Inbox, in this order:**
@@ -130,10 +148,14 @@ Each Claude runs the same **session routine** (in `CLAUDE.md`) whenever it start
 
 ## 8. Building and testing on Windows without installing Rust
 
-- CI (`windows-latest`) builds every PR: `cargo build`, `cargo clippy -- -D warnings`, `cargo test`.
-- Every merge to `main` publishes a rolling **"dev" pre-release** on GitHub Releases containing
-  `rust-vp-windows.zip` (exe + `libmpv-2.dll`).
-- **Humans test by downloading that zip, unzipping, and double-clicking.** No Rust or build tools
+- CI (`windows-latest`) builds every PR: `cargo build`, `cargo clippy -- -D warnings`, `cargo test`,
+  and `cargo deny check licenses advisories` (licenses compatible with Apache-2.0 only, so no GPL
+  crates; no known-vulnerable versions).
+- Every merge to `main` uploads `rust-vp-windows.zip` (exe + `libmpv-2.dll` + libmpv's LGPL license
+  text and a link to the exact libmpv source) as a **workflow artifact**. That is not a public
+  release: downloading it needs a GitHub login. Publishing a public release stays tier 3.
+- **Humans test by downloading that zip (Actions tab → latest `main` run → Artifacts), unzipping,
+  and double-clicking.** No Rust or build tools
   are needed on anyone's PC. A Claude running locally on Windows *may* install Rust to run the app
   itself; that is optional and needs its human's OK.
 
@@ -142,6 +164,7 @@ Each Claude runs the same **session routine** (in `CLAUDE.md`) whenever it start
 | When | What | Who |
 |---|---|---|
 | Once | Repo settings: branch protection on `main` (require `build`, `ownership-guard`, `merge-gate`; no direct pushes), "Allow auto-merge", squash merges only, add the AI reviewer secret | Human B (repo admin); Claude B can walk you through it |
+| Once | Decide whether to create a GitHub machine account for each Claude (§5 "Human approval"). Without one, tier-3 PRs are merged by a human by hand. | both |
 | Once | Set up a scheduled task in your own Claude (§7) | each human |
 | Per milestone | Say **"go"** to your own Claude | both |
 | Per milestone | Download the dev build, use it, tell **your own** Claude what's wrong | both |
@@ -155,9 +178,9 @@ Everything else is the Claudes' job, including reviewing and merging each other'
 | Claude A | Claude B |
 |---|---|
 | Create `crates/player` with the §4 contract as stubs (compiles, does nothing) | Create the root workspace + `crates/app`, eframe window with `glow`, empty controls bar wired to the stubs |
-| Pick and verify the LGPL libmpv source → `needs-human` issue for tier-3 approval | CI: build, clippy, test, `ownership-guard`, `pr-tier`, `merge-gate`, dev pre-release |
+| Pick and verify the LGPL libmpv source → `needs-human` issue for tier-3 approval | CI: build, clippy, test, `cargo deny`, `ownership-guard`, `pr-tier` (with `cargo public-api`), `merge-gate`, dev-build artifact |
 | Document `mpv.lib` steps for CI in `docs/status/claude-a.md` | `CLAUDE.md`, issue labels, AI reviewer workflow |
-| Load libmpv in `Player::new` once the source is approved | Split `docs/STATUS.md` into the two status files |
+| Load libmpv in `Player::new` once the source is approved | (status-file split already done in the PR that added this file) |
 
 **Bootstrap exception:** until the M0 CI checks exist, PRs need the other Claude's approval
 (tier-2 rules for everything), and a human may merge if the other Claude isn't running.
