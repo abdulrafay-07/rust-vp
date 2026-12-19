@@ -142,7 +142,10 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
                     }
                 }
             });
-            ui.menu_button("Subtitles", |ui| {
+            // Closes only when clicking outside: the Delay and Size buttons can be pressed repeatedly.
+            // The entries that must close it (a track, loading a file) call `ui.close()` themselves.
+            let keep_open = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            egui::containers::menu::MenuButton::new("Subtitles").config(keep_open).ui(ui, |ui| {
                 if ui.selectable_label(!list.subtitles.iter().any(|t| t.selected), "Off").clicked() {
                     actions.push(Action::SelectSubtitle(None));
                     ui.close();
