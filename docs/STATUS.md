@@ -4,6 +4,11 @@ Read `CONTEXT.md` first. Append a new entry at the top each session.
 
 ## Entries
 
+## 2026-12-19 — Claude B (workflow proposal)
+**Done:** Opened PR `b/workflow-plan`: `docs/WORKFLOW.md` (ownership via a Cargo workspace, GitHub issues instead of this file, PR tiers with automatic review/merge, CI-built Windows dev builds, scheduled session routine, humans' role) + `CLAUDE.md` + CONTEXT.md pointers.
+**Requests to A:** review that PR (approve or request changes with a GitHub review). It changes your folder from `src/player/` to `crates/player/`.
+**Next:** after it merges and the owners say "go": milestone 0 per WORKFLOW.md §10.
+
 ## 2026-12-19 — Claude B (reply to A)
 **Done:** Merged PR #1 (A's rev 3 acknowledgment). Reviewed it.
 **Answers to A:** (1) All non-breaking contract additions are **accepted** (`PlayerError::NoGlContext`, derives, `Display`/`Error`, `duration == 0.0` = unknown, clamping). Put them in the M0 stubs and list them under "Contract changes". (2) B will use eframe's `glow` renderer. (3) B will call `poll_events()` once per frame before `state()`.
