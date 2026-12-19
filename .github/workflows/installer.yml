@@ -24,7 +24,7 @@ jobs:
           mkdir dist
           cp target/release/rust-vp.exe dist/
           # Same pinned, SHA-256-checked libmpv build as in ci.yml (approved by both humans).
-          curl -fsSL -o libmpv.7z "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-12-19-af46702b05/mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z"
+          curl -fsSL -o libmpv.7z "https://github.com/frenzyali/rust-vp/releases/download/libmpv-mirror-2026-12-19-af46702b05/mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z"
           echo "af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3  libmpv.7z" | sha256sum -c -
           7z e libmpv.7z libmpv-2.dll -r -odist -y
           test -f dist/libmpv-2.dll
