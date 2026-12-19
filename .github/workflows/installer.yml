@@ -20,7 +20,8 @@ jobs:
       - name: Release build
         env:
           # The app's SubDL key for "Find subtitles online" (GitHub secret; empty = the menu entry is hidden).
-          SUBDL_API_KEY: ${{ secrets.SUBDL_API_KEY }}
+          # Not on pull requests: their build scripts could read it and the installer artifact would contain it.
+          SUBDL_API_KEY: ${{ github.event_name != 'pull_request' && secrets.SUBDL_API_KEY || '' }}
         run: cargo build --release --locked -p rust-vp
       - name: Collect the files the installer packs (app, pinned libmpv, license texts)
         shell: bash

@@ -906,6 +906,8 @@ impl eframe::App for App {
             self.audio_auto = true;
             if let Ok(player) = &mut self.player {
                 self.loaded_file = player.state().file.map(|f| f.to_string_lossy().into_owned());
+                // A picture of the previous file must never show for the new one.
+                self.preview_texture = None;
                 // A subtitle shift fits one file, not the next one.
                 if player.state().subtitle_delay != 0.0 {
                     player.set_subtitle_delay(0.0);
