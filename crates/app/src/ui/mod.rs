@@ -363,6 +363,9 @@ impl App {
             if i.key_pressed(egui::Key::M) { out.push(Action::ToggleMute); }
             if i.key_pressed(egui::Key::OpenBracket) { out.push(Action::StepSpeed(false)); }
             if i.key_pressed(egui::Key::CloseBracket) { out.push(Action::StepSpeed(true)); }
+            // G: subtitles earlier, H: later (like VLC's G and H).
+            if i.key_pressed(egui::Key::G) { out.push(Action::SubtitleDelayBy(-actions::SUBTITLE_DELAY_STEP)); }
+            if i.key_pressed(egui::Key::H) { out.push(Action::SubtitleDelayBy(actions::SUBTITLE_DELAY_STEP)); }
             if i.key_pressed(egui::Key::Equals) { out.push(Action::SetSpeed(1.0)); }
             if i.key_pressed(egui::Key::N) { out.push(Action::Next); }
             if i.key_pressed(egui::Key::P) { out.push(Action::Prev); }
@@ -560,6 +563,14 @@ impl App {
                 }
             }
             Action::SetSpeed(speed) => player.set_speed(speed),
+            Action::SubtitleDelayBy(delta) => {
+                player.set_subtitle_delay(actions::step_tenths(player.state().subtitle_delay, delta));
+            }
+            Action::SubtitleDelayReset => player.set_subtitle_delay(0.0),
+            Action::SubtitleScaleBy(delta) => {
+                player.set_subtitle_scale(actions::step_tenths(player.state().subtitle_scale, delta));
+            }
+            Action::SubtitleScaleReset => player.set_subtitle_scale(1.0),
             Action::StepSpeed(faster) => {
                 let speed = player.state().speed;
                 player.set_speed(actions::step_speed(speed, faster));
@@ -661,6 +672,10 @@ impl eframe::App for App {
             self.audio_auto = true;
             if let Ok(player) = &mut self.player {
                 self.loaded_file = player.state().file.map(|f| f.to_string_lossy().into_owned());
+                // A subtitle shift fits one file, not the next one.
+                if player.state().subtitle_delay != 0.0 {
+                    player.set_subtitle_delay(0.0);
+                }
                 // A subtitle given with the drop wins; otherwise look for one next to the video,
                 // named like it. The folder is read on a worker thread (it may be a slow drive).
                 if let Some(path) = self.pending_subtitle.take() {

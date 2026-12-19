@@ -48,6 +48,12 @@ pub enum Action {
     SetSpeed(f64),
     /// One step faster (`true`) or slower along [`SPEEDS`].
     StepSpeed(bool),
+    /// Shift the subtitles later (positive) or earlier (negative) by this many seconds.
+    SubtitleDelayBy(f64),
+    SubtitleDelayReset,
+    /// Make subtitle text bigger (positive) or smaller (negative) by this factor step.
+    SubtitleScaleBy(f64),
+    SubtitleScaleReset,
     VolumeBy(f64),
     ToggleMute,
     ToggleFullscreen,
@@ -60,6 +66,21 @@ pub use crate::media::{SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, is_subtitle_file};
 pub const SPEEDS: &[f64] = &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
 
 /// The next speed up (`faster`) or down from `current`; stays at the ends.
+/// Subtitle delay step for the menu and the G/H keys, in seconds.
+pub const SUBTITLE_DELAY_STEP: f64 = 0.1;
+/// Subtitle size step for the menu.
+pub const SUBTITLE_SCALE_STEP: f64 = 0.1;
+
+/// `value + delta`, rounded to one decimal so that repeated steps do not drift (0.1 + 0.2 ...).
+pub fn step_tenths(value: f64, delta: f64) -> f64 {
+    ((value + delta) * 10.0).round() / 10.0
+}
+
+/// Shows a delay such as `+0.3 s` or `-1.0 s` (`0.0 s` when there is none).
+pub fn delay_label(seconds: f64) -> String {
+    if seconds.abs() < 0.05 { "0.0 s".to_owned() } else { format!("{seconds:+.1} s") }
+}
+
 pub fn step_speed(current: f64, faster: bool) -> f64 {
     let eps = 1e-6;
     if faster {
@@ -126,7 +147,7 @@ pub fn seek_commit(preview: Option<f32>, pointer_down: bool, duration: f64) -> (
 
 #[cfg(test)]
 mod tests {
-    use super::{fraction_to_seconds, is_subtitle_file, seek_commit, speed_label, step_speed, track_label};
+    use super::{SUBTITLE_DELAY_STEP, SUBTITLE_SCALE_STEP, delay_label, fraction_to_seconds, is_subtitle_file, seek_commit, speed_label, step_speed, step_tenths, track_label};
     use rust_vp_player::Track;
     use std::path::Path;
 
@@ -224,5 +245,19 @@ mod tests {
     fn unknown_duration_gives_zero() {
         assert_eq!(fraction_to_seconds(0.5, 0.0), 0.0);
         assert_eq!(fraction_to_seconds(0.5, f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn subtitle_steps_do_not_drift_and_labels_read_well() {
+        let mut d = 0.0;
+        for _ in 0..3 {
+            d = step_tenths(d, SUBTITLE_DELAY_STEP);
+        }
+        assert_eq!(d, 0.3, "0.1 + 0.1 + 0.1 must be exactly 0.3 after rounding");
+        assert_eq!(step_tenths(1.0, -SUBTITLE_SCALE_STEP), 0.9);
+        assert_eq!(delay_label(0.3), "+0.3 s");
+        assert_eq!(delay_label(-1.0), "-1.0 s");
+        assert_eq!(delay_label(0.0), "0.0 s");
+        assert_eq!(delay_label(0.01), "0.0 s");
     }
 }

@@ -3,7 +3,7 @@
 use eframe::egui;
 use rust_vp_player::PlaybackState;
 
-use super::actions::{Action, SPEEDS, seek_commit, speed_label, track_label};
+use super::actions::{Action, SPEEDS, SUBTITLE_DELAY_STEP, SUBTITLE_SCALE_STEP, delay_label, seek_commit, speed_label, track_label};
 use rust_vp_player::Track;
 use crate::playlist::Repeat;
 
@@ -157,6 +157,34 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
                 if ui.button("Load subtitle file...").clicked() {
                     actions.push(Action::SubtitleDialog);
                     ui.close();
+                }
+                if let Some(state) = state {
+                    // These stay open, so that a few clicks in a row are possible.
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Delay {}", delay_label(state.subtitle_delay)));
+                        if ui.button("Earlier").clicked() {
+                            actions.push(Action::SubtitleDelayBy(-SUBTITLE_DELAY_STEP));
+                        }
+                        if ui.button("Later").clicked() {
+                            actions.push(Action::SubtitleDelayBy(SUBTITLE_DELAY_STEP));
+                        }
+                        if ui.button("Reset").clicked() {
+                            actions.push(Action::SubtitleDelayReset);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Size {:.0}%", state.subtitle_scale * 100.0));
+                        if ui.button("Smaller").clicked() {
+                            actions.push(Action::SubtitleScaleBy(-SUBTITLE_SCALE_STEP));
+                        }
+                        if ui.button("Bigger").clicked() {
+                            actions.push(Action::SubtitleScaleBy(SUBTITLE_SCALE_STEP));
+                        }
+                        if ui.button("Reset").clicked() {
+                            actions.push(Action::SubtitleScaleReset);
+                        }
+                    });
                 }
             });
         });
