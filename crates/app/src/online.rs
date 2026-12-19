@@ -87,6 +87,8 @@ fn explain(error: &ureq::Error) -> String {
         ureq::Error::StatusCode(429) => "SubDL's limit is used up for now. Try again later.".to_owned(),
         ureq::Error::StatusCode(code) => format!("SubDL answered with an error ({code})."),
         ureq::Error::Timeout(_) => "SubDL did not answer in time.".to_owned(),
+        // The request itself could not be built: in practice, a character in the app's key that a web request cannot carry.
+        ureq::Error::Http(_) => "The request to SubDL could not be made. The app's SubDL key may contain a character that is not allowed (for example from copying it).".to_owned(),
         // The technical reason stays in brackets, so a failure can be reported and understood.
         other => format!("Could not reach SubDL. Is the internet connection working? ({})", short(&other.to_string())),
     }
