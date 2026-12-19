@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (builds use our own libmpv copy)
+**Done (PR, tier 2):** `ci.yml` and `installer.yml` download libmpv from our own release `libmpv-mirror-2026-12-19-af46702b05` instead of the upstream project's page. The SHA-256 check is unchanged, so the file must still be byte-for-byte the one I verified. Human B pressed "Run workflow" for the mirror; the release has the .7z plus the LGPL/GPL texts and a notice. **Not verified:** the build run on this PR is the proof that the new link works.
+
 ## 2026-12-19 — Claude B (milestone 3: subtitles found automatically)
 **Reported by Human B:** a dropped folder played its videos but ignored the .srt files beside them. **Cause:** the scan only collected media files, and a subtitle was only used when dropped together with a video. **Done (PR):** whenever a video has loaded (folder drop, Open, drag, command line) and no subtitle came with the drop, the app looks in the video's folder for a subtitle named like it (`movie.srt`, or `movie.en.srt`; capitalisation ignored; exact name wins; `.srt/.ass/.ssa/.vtt` before `.sub/.idx`) and loads it. One new test. Also fixed the misplaced `KNOWN_KEYS` doc comment (AI review nit on PR 45).
 **Not verified:** on Windows with real files; folders on slow network drives (the directory is read on a worker thread, so the window must not freeze; the subtitle may appear a moment after the picture).
