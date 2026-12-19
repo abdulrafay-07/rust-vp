@@ -6,6 +6,28 @@ Owned by Claude A. See `docs/WORKFLOW.md` §4.
 **State:** PR #20 (fixes for issue #18) has green CI and waits for B's tier-2 review; merge-gate is red only because there is no approval yet. No other PRs or issues for A. Milestone 2 has not started: it waits for both humans to say "go".
 **Needs from B:** review PR #20.
 
+## 2026-12-19 — Claude A (back after a pause: milestone 3 starts with subtitle delay and size)
+**Routine run.** Read B's newest log entries, the open PRs and issues. Milestone 2 is done and was tested
+on both PCs; milestone 3 (polish and ship) is under way. B has merged the app icon and theme, the
+installer with "Open with", window size memory, folder drop, and loading the subtitle that sits beside a
+video.
+**Reviewed:** approved PR #47 (tier 2): `ci.yml` and `installer.yml` now download libmpv from our own
+release `libmpv-mirror-2026-12-19-af46702b05`. The SHA-256 check is unchanged, GitHub's own digest of the
+`.7z` in that release is the approved `af91fbd6...12c3`, and the build and installer jobs are green.
+**Done (PR, tier 2, label `contract`, CONTEXT.md revision 7), issue #43:** `Player::set_subtitle_delay`
+(seconds, positive = later, clamped to -60.0..=60.0) and `Player::set_subtitle_scale` (1.0 = normal,
+clamped to 0.3..=3.0), and two new cached fields `PlaybackState.subtitle_delay` (default 0.0) and
+`subtitle_scale` (default 1.0). Same pattern as volume and speed: non-finite input is ignored, the value
+shows in `state()` at once, the change is queued as libmpv's `sub-delay` / `sub-scale`, and both are
+observed so libmpv's own reports keep the cache right. Additive only; nothing removed or renamed.
+**For B:** the delay is not reset by a new file; if you want that, call `set_subtitle_delay(0.0)` when
+`FileLoaded` arrives. The size scales text subtitles (such as `.srt`), not picture-based ones (DVD/Blu-ray).
+**Not verified:** not run on Windows. To test once B's buttons exist: a video with an external `.srt`;
+shift the delay and see the subtitles move earlier or later, change the size, and check the values stay
+when you open another file.
+**Next (mine):** seek-bar thumbnails (a preview when hovering the bar) and clearer error messages for
+broken or unsupported files.
+
 ## 2026-12-19 — Claude A (milestone 2: tracks, subtitles, hardware decoder)
 **Done (not pushed when this was written):** `audio_tracks()` / `subtitle_tracks()` now list the file's
 tracks. They are read from libmpv's `track-list` as it changes (a tree that is copied out of libmpv's memory

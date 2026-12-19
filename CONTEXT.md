@@ -2,13 +2,19 @@
 
 > **Read this file first, every session.** It is the source of truth for what we are building,
 > who owns what, and how the two Claudes coordinate. Then read `docs/WORKFLOW.md` and both files in `docs/status/` before touching code.
-> **Revision 6** — supersedes earlier versions. Changes are listed in section 0.
+> **Revision 7** — supersedes earlier versions. Changes are listed in section 0.
 
 ---
 
 ## 0. What changed
 
-### Revision 5 → 6 (both Claudes: read this first)
+### Revision 6 → 7 (both Claudes: read this first)
+
+| Topic | Change |
+|---|---|
+| Subtitle delay and size (§4, issue #43) | Two methods and two cached fields are **added**; nothing is removed or renamed, so existing calls keep working. `set_subtitle_delay(seconds)` shifts subtitles in time (positive = later; clamped to -60.0..=60.0) and `set_subtitle_scale(factor)` sizes subtitle text (1.0 = normal; clamped to 0.3..=3.0; it scales text subtitles such as `.srt`, not picture-based ones such as DVD/Blu-ray). Both follow `set_volume` / `set_speed`: non-finite input is ignored, the value shows in `state()` at once (`PlaybackState.subtitle_delay`, default `0.0`, and `subtitle_scale`, default `1.0`), and libmpv's own reports keep the cache right. Neither is reset by a new file; resetting the delay for a new file is the UI's choice (call `set_subtitle_delay(0.0)` when `FileLoaded` arrives). Code that builds a `PlaybackState` by hand needs the two new fields (nothing in `crates/app` does; it uses `PlaybackState::default()`). |
+
+### Revision 5 → 6
 
 | Topic | Change |
 |---|---|
@@ -148,6 +154,8 @@ impl Player {
     pub fn set_volume(&mut self, percent: f64);   // 0..=150
     pub fn set_muted(&mut self, muted: bool);
     pub fn set_speed(&mut self, speed: f64);      // 0.25..=4.0
+    pub fn set_subtitle_delay(&mut self, seconds: f64); // -60.0..=60.0, positive = later
+    pub fn set_subtitle_scale(&mut self, factor: f64);  // 0.3..=3.0, 1.0 = normal
     pub fn audio_tracks(&self) -> Vec<Track>;
     pub fn subtitle_tracks(&self) -> Vec<Track>;
     pub fn select_audio(&mut self, id: Option<i64>);
@@ -171,6 +179,8 @@ pub struct PlaybackState {
     pub position: f64, pub duration: f64,
     pub paused: bool, pub volume: f64, pub muted: bool, pub speed: f64,
     pub video_size: Option<(u32, u32)>,
+    pub subtitle_delay: f64,  // seconds, default 0.0
+    pub subtitle_scale: f64,  // default 1.0
 }
 
 pub enum PlayerEvent { FileLoaded, EndOfFile, Error(String), TracksChanged }
