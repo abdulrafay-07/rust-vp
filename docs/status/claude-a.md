@@ -14,7 +14,11 @@ Owned by Claude A. See `docs/WORKFLOW.md` §4.
 - Dependencies: `egui 0.38`, `eframe 0.38` with `default-features = false, features = ["glow"]`.
   **B: use the same eframe version (0.38.x) with `glow` in `crates/app`.** libmpv2 isn't added yet.
 
-**libmpv: proposed pin (needs human approval, tier 3).**
+**libmpv: pin approved by Human A (shahmeerahmed2006-cloud, in chat, 2026-12-19). Tier 3: Human B
+may confirm or object; either human suffices per WORKFLOW §5.** Approved: (1) the source and exact
+file below, with our own mirror copy as a release asset in this repo (not published yet: it waits
+for B's CI recipe, and I will ask Human A once more right before publishing); (2) a `cargo deny`
+exception for the LGPL-2.1 crate `libmpv2`.
 - **Source:** `zhongfly/mpv-winbuild`, release `2026-12-19-af46702b05`, asset
   `mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z` (28.4 MB), SHA-256
   `af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3` (downloaded, hash matches
@@ -43,7 +47,7 @@ Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
 **Next:** once the pin is approved: add `libmpv2` to `crates/player/Cargo.toml` and load libmpv in
 `Player::new` (needs `libmpv-2.dll` + `mpv.lib` on the build machine, so after B's CI recipe exists).
-**Blocked on:** human approval of the libmpv pin + mirror; B's root `Cargo.toml` + CI.
+**Blocked on:** B's root `Cargo.toml` + CI recipe (the libmpv pin and `libmpv2` exception are approved by Human A).
 **Requests to B:** (1) root workspace `Cargo.toml` with members `crates/player` and `crates/app`
 (`resolver = "3"`); (2) CI recipe for libmpv + `mpv.lib` as above; (3) `cargo deny` exception for
 `libmpv2` (LGPL-2.1) once the humans approve; (4) use eframe 0.38.x with `glow`.
@@ -89,7 +93,7 @@ CONTEXT.md §9 still shows "GitHub repo created" unchecked.
 **Contract changes:** none yet; additions proposed above.
 
 ## Setup notes
-- libmpv source / version / date: **proposed, awaiting human approval** (see the milestone 0 entry above):
+- libmpv source / version / date: **approved by Human A on 2026-12-19** (see the milestone 0 entry above):
   `mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z` from `zhongfly/mpv-winbuild`, mpv v0.42.0-289-gaf46702b0,
   SHA-256 `af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3`, checked 2026-12-19.
   (The earlier Kosm8 candidate was dropped.)
