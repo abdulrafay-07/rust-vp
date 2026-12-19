@@ -19,6 +19,7 @@ use rust_vp_player::{Player, PlayerError, PlayerEvent, Track, VOLUME_MAX, VOLUME
 
 use crate::playlist::Playlist;
 use crate::settings::{self, Saver, Settings};
+use crate::window;
 use actions::{Action, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, is_subtitle_file};
 
 /// Seconds a plain arrow key seeks; with Shift it is the long jump.
@@ -47,6 +48,9 @@ fn os_shift_down() -> bool {
 fn os_shift_down() -> bool {
     false
 }
+
+/// The window place is written to disk when it has been still for this long (not on every pixel of a drag).
+const WINDOW_SAVE_DELAY: Duration = Duration::from_millis(1000);
 
 /// In fullscreen the controls (and the mouse pointer) hide after the mouse has been still this long.
 const FULLSCREEN_IDLE: Duration = Duration::from_millis(2500);
@@ -96,6 +100,8 @@ pub struct App {
     /// Fullscreen: when the mouse last moved (the controls and the cursor hide after a pause).
     last_pointer_move: Instant,
     last_pointer_pos: Option<egui::Pos2>,
+    /// The window moved or was resized at this moment, and the new place is not written yet.
+    window_changed_at: Option<Instant>,
     /// The window title last set, so it is only sent when it changes.
     shown_title: String,
     /// The last file ended and the playlist had nothing after it: nothing is playing any more,
@@ -119,14 +125,17 @@ enum DialogKind {
 
 impl App {
     /// `files` are the paths given on the command line (empty when started normally).
-    pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        files: Vec<PathBuf>,
+        config: Option<PathBuf>,
+        loaded: Option<settings::Loaded>,
+    ) -> Self {
         theme::apply(&cc.egui_ctx);
         // Any seed will do for shuffling; the clock gives a different order every run.
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64);
-        let config = settings::config_file();
-        let loaded = config.as_deref().map(settings::load);
         let (settings, saving_allowed, problem) = match loaded {
             Some(l) => (l.settings, l.saving_allowed, l.problem),
             None => (Settings::default(), false, None),
@@ -154,6 +163,7 @@ impl App {
             last_pointer_move: Instant::now(),
             last_pointer_pos: None,
             shown_title: String::new(),
+            window_changed_at: None,
             pending_drop: None,
             settings,
         };
@@ -564,6 +574,9 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Remember where the file was left off, and wait for the settings to reach the disk.
         self.remember_position(true);
+        if self.window_changed_at.take().is_some() {
+            self.persist();
+        }
         self.saver = None;
         self.player = Err(PlayerError::NoGlContext); // placeholder: the window is closing
     }
@@ -643,6 +656,23 @@ impl eframe::App for App {
         if title != self.shown_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.shown_title = title;
+        }
+
+        // Remember where the window is, once it has stopped moving.
+        let info = ctx.input(|i| i.viewport().clone());
+        if let Some(now) = window::current(&info, self.settings.window.as_ref())
+            && window::moved(self.settings.window.as_ref(), &now)
+        {
+            self.settings.window = Some(now);
+            self.window_changed_at = Some(Instant::now());
+        }
+        if let Some(changed) = self.window_changed_at {
+            if changed.elapsed() >= WINDOW_SAVE_DELAY {
+                self.window_changed_at = None;
+                self.persist();
+            } else {
+                ctx.request_repaint_after(WINDOW_SAVE_DELAY);
+            }
         }
 
         // Has the mouse moved? (Fullscreen hides the controls and the pointer when it is still.)

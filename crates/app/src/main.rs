@@ -3,6 +3,7 @@
 mod playlist;
 mod settings;
 mod ui;
+mod window;
 
 fn main() -> eframe::Result {
     // Files given on the command line (also what "Open with" passes) start playing at once.
@@ -12,24 +13,24 @@ fn main() -> eframe::Result {
         .map(std::path::PathBuf::from)
         .filter(|path| path.is_file()) // nothing to play for folders or paths that do not exist
         .collect();
+    // Read the settings once, before the window exists: they say where the window was last time.
+    let config = settings::config_file();
+    let loaded = config.as_deref().map(settings::load);
+    let saved_window = loaded.as_ref().and_then(|l| l.settings.window.clone());
     let options = eframe::NativeOptions {
         // The mpv render API draws through OpenGL, so the glow renderer is required.
         renderer: eframe::Renderer::Glow,
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_icon(std::sync::Arc::new(eframe::egui::IconData {
-                // 128 x 128 pixels, RGBA (made from assets/icon/rust-vp.png).
-                rgba: include_bytes!("../../../assets/icon/icon-128.rgba").to_vec(),
-                width: 128,
-                height: 128,
-            }))
-            .with_title("rust-vp")
-            .with_inner_size([1100.0, 650.0])
-            .with_min_inner_size([640.0, 360.0]), // the controls row wraps below this width
+        viewport: window::viewport(saved_window.as_ref()).with_icon(std::sync::Arc::new(eframe::egui::IconData {
+            // 128 x 128 pixels, RGBA (made from assets/icon/rust-vp.png).
+            rgba: include_bytes!("../../../assets/icon/icon-128.rgba").to_vec(),
+            width: 128,
+            height: 128,
+        })),
         ..Default::default()
     };
     eframe::run_native(
         "rust-vp",
         options,
-        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, files)))),
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, files, config, loaded)))),
     )
 }
