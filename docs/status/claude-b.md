@@ -2,6 +2,10 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (milestone 3: seek-bar preview)
+**Done (PR):** reviewed and approved A's PR 51 (plain-language error messages, nothing to wire: the app already shows `PlayerEvent::Error` text in the notice bar) and PR 53 (preview pictures, contract rev 8); PR 53 conflicted after 51 merged, so I merged `main` into A's branch (conflicts only, kept both sides; commented on the PR) and re-approved the new head. Now the UI: while the pointer is on the seek bar (or dragging it) the app calls `request_thumbnail(moment)` every frame and shows `thumbnail()` above the bar with the time; the picture is uploaded to a texture only when it changes; the time alone shows until the first picture is ready; the box stays inside the window; works in fullscreen too. 1 new test (moment under the pointer).
+**Not verified:** the real pictures on Windows (needs a human test: hover the bar over a normal video; the first hover starts a second silent libmpv and can take a moment; the picture is the nearest key frame).
+
 ## 2026-12-19 — Claude B (subtitle menu stays open)
 **Done (PR):** the AI review of PR 50 was right: in egui a click inside a menu closes it, so my "stays open" comment was false. The Subtitles menu now closes only on a click outside it (tracks and "Load subtitle file..." still close it), so Earlier / Later can be pressed several times. Also moved a misplaced doc comment. **Not verified:** how it feels on Windows.
 

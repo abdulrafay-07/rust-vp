@@ -19,6 +19,26 @@ pub fn format_time(seconds: f64) -> String {
 pub struct ControlsState {
     /// Position (0..=1) shown while the user drags the seek bar; the real seek is sent on release.
     pub seek_preview: Option<f32>,
+    /// Set every frame by `show` while the pointer is over (or dragging on) the seek bar.
+    pub hover: Option<SeekHover>,
+}
+
+/// Where the pointer is on the seek bar, for the picture preview above it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeekHover {
+    /// The moment under the pointer.
+    pub seconds: f64,
+    /// Where to centre the preview horizontally, and the top edge of the bar (screen points).
+    pub x: f32,
+    pub bar_top: f32,
+}
+
+/// The moment under the pointer at `x` on a bar spanning `left..right` (clamped to the video).
+pub fn seconds_at(x: f32, left: f32, right: f32, duration: f64) -> f64 {
+    if !x.is_finite() || right.partial_cmp(&left) != Some(std::cmp::Ordering::Greater) || duration.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return 0.0;
+    }
+    f64::from(((x - left) / (right - left)).clamp(0.0, 1.0)) * duration
 }
 
 /// What the controls need to know about the playlist.
@@ -46,6 +66,7 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
     // duration == 0.0 means "unknown / nothing loaded" (player contract).
     let can_seek = loaded && st.duration > 0.0;
 
+    ctl.hover = None;
     let live = if st.duration > 0.0 { (st.position / st.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let mut fraction = ctl.seek_preview.unwrap_or(live);
     let mut volume = st.volume as f32;
@@ -57,6 +78,16 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
         let seek = ui.add_enabled(can_seek, egui::Slider::new(&mut fraction, 0.0..=1.0).show_value(false));
         if seek.changed() {
             ctl.seek_preview = Some(fraction);
+        }
+        if can_seek
+            && (seek.hovered() || seek.dragged())
+            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+        {
+            ctl.hover = Some(SeekHover {
+                seconds: seconds_at(pos.x, seek.rect.left(), seek.rect.right(), st.duration),
+                x: pos.x,
+                bar_top: seek.rect.top(),
+            });
         }
         if can_seek {
             let (preview, to_send) = seek_commit(ctl.seek_preview, seek.is_pointer_button_down_on(), st.duration);
@@ -219,7 +250,7 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
 
 #[cfg(test)]
 mod tests {
-    use super::format_time;
+    use super::{format_time, seconds_at};
 
     #[test]
     fn formats_minutes_and_hours() {
@@ -234,5 +265,15 @@ mod tests {
         assert_eq!(format_time(-5.0), "0:00");
         assert_eq!(format_time(f64::NAN), "0:00");
         assert_eq!(format_time(f64::INFINITY), "0:00");
+    }
+
+    #[test]
+    fn the_moment_under_the_pointer_follows_the_bar() {
+        assert_eq!(seconds_at(50.0, 0.0, 100.0, 200.0), 100.0);
+        assert_eq!(seconds_at(-5.0, 0.0, 100.0, 200.0), 0.0, "left of the bar is the start");
+        assert_eq!(seconds_at(500.0, 0.0, 100.0, 200.0), 200.0, "right of the bar is the end");
+        assert_eq!(seconds_at(10.0, 5.0, 5.0, 200.0), 0.0, "a bar with no width");
+        assert_eq!(seconds_at(10.0, 0.0, 100.0, 0.0), 0.0, "unknown duration");
+        assert_eq!(seconds_at(f32::NAN, 0.0, 100.0, 200.0), 0.0);
     }
 }
