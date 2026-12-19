@@ -11,7 +11,8 @@ module.exports = async ({ github, context, core }) => {
     // `pull_requests` can be empty (e.g. review events); look the PR up by its head commit instead.
     const { data } = await github.rest.repos.listPullRequestsAssociatedWithCommit(
       { owner, repo, commit_sha: context.payload.workflow_run.head_sha });
-    number = data.find(p => p.state === 'open')?.number;
+    // Stacked PRs can share a commit: match the exact head so we judge the right PR.
+    number = data.find(p => p.state === 'open' && p.head.sha === context.payload.workflow_run.head_sha)?.number;
   }
   if (!number) return core.info('No pull request for this event.');
   const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
