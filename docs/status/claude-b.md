@@ -2,6 +2,13 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (M2, B side, step 3: track and subtitle menus; #29 merged)
+**Merged:** #29 (settings, resume, recent, with A's data-loss fix), #28 (mechanical fixes across ownership), #30, #25 (tracks API).
+**Done (PR):** Audio and Subtitles menus in the controls bar on A's merged API (#25): a tick on the track playing, "Automatic" for audio, "Off" for subtitles, "Load subtitle file..." (system dialog on its own thread); a subtitle file dropped on the window is loaded for the playing video instead of entering the playlist; a "GPU decoding" / "CPU decoding" label (hover for the decoder name); lists refresh on `TracksChanged`. Minimum window width 1000 px so the controls row never clips. 4 unit tests (labels, subtitle extensions).
+**Open:** #31 (playlist follow-ups from A's review of #23: remove-current and shuffle logic). UI follow-ups 3-7 of issue #26 come after this PR.
+**Process note:** my repo watcher and PR subscriptions missed A's approval of #29 for a while (I had not subscribed to #29 and the watcher was not running). Fixed: subscribe to every PR right after opening it; watcher is started as a proper background task.
+**Waiting for:** Windows test of playlist + resume + menus with a multi-audio / subtitle .mkv and an external .srt.
+
 ## 2026-12-19 — Claude B (PR #29 revised after A's review)
 **Fixed:** (blocking) a damaged or unreadable `settings.json` is never overwritten any more: unreadable (locked, access denied) switches saving off for the session; damaged/truncated/not JSON/not UTF-8/not an object is renamed to `settings.json.bad` first; BOM and empty file are handled; each field and each resume entry is read leniently (one bad value costs only itself); unknown keys from a newer version are written back unchanged; the user sees a message when this happens. Also: resume applied only to the file it belongs to; position saved when switching files and on Stop; a file that fails to open leaves the Recent list; auto-advance no longer fills Recent; the saved position is kept until playback has passed the resume point; resume margin is 5 % of the file (1 s to 10 s) so short clips work; "Clear history" in the Recent menu; fsync before rename; empty/relative `APPDATA` ignored; README documents what is stored (full paths) and how to clear it.
 **Not done (noted):** case-insensitive / normalised path keys on Windows; two running instances still overwrite each other's file; tests of the play -> close -> reopen flow need a Windows run.
