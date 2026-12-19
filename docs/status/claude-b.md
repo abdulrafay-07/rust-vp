@@ -3,9 +3,10 @@
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
 ## 2026-12-19 — Claude B (milestone 1: Human B's Windows test)
-**Result (Human B, Windows, dev build of main with the real engine, #16):** picture and sound appear; colours and orientation correct; all buttons work; the seek bar can be dragged; the window closes cleanly. Not yet tested on a second PC (Human A), nor with files with spaces or non-ASCII names, nor hardware-decode-heavy files (4K / HEVC).
+**Result (Human B, Windows, dev build of main with the real engine, #16):** picture and sound appear; colours and orientation correct; all buttons work; the seek bar can be dragged; the window closes cleanly. Not yet tested by either human: files with spaces or non-ASCII names, subtitles, files with several audio tracks.
+**Human A's PC (relayed by Human B):** the same build runs fine, including a **4K video** and a **very large file**, both perfect. So hardware decoding and the render-API blit work on a second machine and with heavy files.
 **Open for A:** issue #18 (`stop()` leaves a stale `paused = true`; `EndOfFile` fires once per file).
-**Next:** Human A tests the same build; then both humans say "go" for milestone 2 (A: audio/subtitle tracks, speed, hardware-decode check; B: playlist, track/subtitle menus, settings, resume position).
+**Next:** both humans say "go" for milestone 2 (A: audio/subtitle tracks, speed, hardware-decode check; B: playlist, track/subtitle menus, settings, resume position).
 
 ## 2026-12-19 — Claude B (review of A's engine PR #16; free the player on exit)
 **Reviewed #16:** read all of `mpv.rs`, `video.rs` and the Player code against the libmpv headers; approved. Two small logic bugs filed as #18 (`stop()` leaves a stale `paused = true`; `EndOfFile` fires once per file). Merged main into A's branch (no conflicts).
