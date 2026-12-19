@@ -90,6 +90,8 @@ const OBSERVED: &[(&str, c_int)] = &[
     ("volume", FORMAT_DOUBLE),
     ("mute", FORMAT_FLAG),
     ("speed", FORMAT_DOUBLE),
+    ("sub-delay", FORMAT_DOUBLE),
+    ("sub-scale", FORMAT_DOUBLE),
     ("path", FORMAT_STRING),
     ("dwidth", FORMAT_INT64),
     ("dheight", FORMAT_INT64),
