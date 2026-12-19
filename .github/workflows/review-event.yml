@@ -1,0 +1,12 @@
+# Does nothing. It exists so that a review event (submitted/dismissed) triggers `guard.yml` through
+# `workflow_run`, which always runs the default-branch copy of guard.yml (a PR cannot edit it).
+name: review-event
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+permissions: {}
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "review event; guard.yml evaluates via workflow_run"

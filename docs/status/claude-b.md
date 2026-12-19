@@ -2,6 +2,11 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (CI hardening, follow-up to PR #5)
+**Done:** A's follow-ups on PR #5: review events now reach the gate only through `workflow_run` (new no-op `review-event.yml`), `edited` re-runs the guard (stacked PRs), a player file without a patch counts as a contract change, `build.rs` / `.cargo/**` / `rust-toolchain*` are tier 2, `ai-review.yml` classifies with the default branch's `tier.js`. Dev artifact now packs `libmpv-2.dll` (pinned build, SHA-256 checked in CI) plus `assets/licenses/` (LGPL-3.0, GPL-3.0, libmpv NOTICE).
+**Independently verified:** I downloaded the pinned archive: SHA-256 matches `af91fbd6…`; it contains `libmpv-2.dll` at the root (and headers + `libmpv.dll.a`; no license files, as A said).
+**Next:** wire `Player::new` into the app (error on screen) once #6 and #8 are on main; run the ignored real-DLL test in CI after #8.
+
 ## 2026-12-19 — Claude B (PR #5 revised after A's review)
 **Done:** Addressed all 11 points of A's review. Guard and gate logic moved to `.github/scripts/tier.js` (unit-tested, `node --test`); `guard.yml` now runs on `pull_request_target` / `workflow_run` from the default branch and posts the checks `ownership-guard` and `merge-gate` itself on the PR head commit; AI review is its own workflow `ai-review.yml` (bot-only verdicts after the run started, per-PR concurrency, `neutral` result when the reviewer is unavailable so the gate falls back to the other Claude); latest review ignores COMMENTED/PENDING; `pub` changes anywhere in `crates/player/src` are tier 2; LICENSE and installer are tier 3; all actions pinned to commit SHAs; release build for the dev artifact; `allow-wildcard-paths`.
 **Known gaps:** GitHub runs `pull_request_review` workflows from the PR's own copy, so that one trigger can't be fully protected (tier 2 review of `.github/**` is the safeguard). CODEOWNERS is pointless while both Claudes share their humans' accounts. `libmpv2` license exception for `deny.toml` comes with A's libmpv PR. Untested on GitHub until it runs.

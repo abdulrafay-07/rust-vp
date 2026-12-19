@@ -9,14 +9,18 @@ const B_OWN = [/^crates\/app\//, /^assets\//, /^installer\//, /^\.github\//,
 const T0 = [/^docs\/status\//, /^docs\/decisions\//, /^README\.md$/];
 const T2 = [/^Cargo\.(toml|lock)$/, /^CONTEXT\.md$/, /^CLAUDE\.md$/, /^\.gitignore$/,
             /^docs\/WORKFLOW\.md$/, /^\.github\//, /^deny\.toml$/, /^crates\/[^/]+\/Cargo\.toml$/,
-            /^crates\/player\/src\/lib\.rs$/];
+            /^crates\/player\/src\/lib\.rs$/,
+            // run code on every build:
+            /^crates\/[^/]+\/build\.rs$/, /^\.cargo\//, /^rust-toolchain/];
 const T3 = [/^LICENSE/, /^installer\//];
 const any = (res, f) => res.some(r => r.test(f));
 
 // A changed `pub` item anywhere in the player crate is a contract change (tier 2),
 // even if it is re-exported from lib.rs. Interim for `cargo public-api` (WORKFLOW §5).
+// GitHub omits `patch` for very large diffs: then we cannot see, so treat it as a contract change.
 const touchesPlayerApi = f =>
-  /^crates\/player\/src\//.test(f.filename) && /^[+-]\s*pub\s/m.test(f.patch ?? '');
+  /^crates\/player\/src\//.test(f.filename) &&
+  (f.patch == null || /^[+-]\s*pub\s/m.test(f.patch));
 
 /** files: [{filename, patch?}] */
 function classify({ files, author, branch }) {
