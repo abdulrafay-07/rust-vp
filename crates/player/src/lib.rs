@@ -5,8 +5,11 @@
 //!
 //! **Milestone 1:** [`Player::new`] loads `libmpv-2.dll` (from the program's own folder), starts
 //! libmpv and gives it an OpenGL render context, so [`Player::open`], play/pause, seeking, volume,
-//! mute, speed and [`Player::paint`] really work. Audio and subtitle tracks (milestone 2) are
-//! still stubs.
+//! mute, speed and [`Player::paint`] really work.
+//!
+//! **Milestone 2:** audio and subtitle tracks ([`Player::audio_tracks`],
+//! [`Player::subtitle_tracks`], [`Player::select_audio`], [`Player::select_subtitle`],
+//! [`Player::add_subtitle_file`]) and [`Player::hardware_decoder`].
 //!
 //! Conventions:
 //! - Nothing here waits for libmpv. Commands are queued; what happened comes back through
@@ -45,6 +48,9 @@ pub const SPEED_MAX: f64 = 4.0;
 /// answers to seeks and the like.
 const OPEN_REQUEST: u64 = 1;
 
+/// The request id of the `sub-add` command, for the same reason.
+const SUBTITLE_REQUEST: u64 = 2;
+
 /// One audio or subtitle track of the loaded file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Track {
@@ -56,6 +62,8 @@ pub struct Track {
     pub lang: Option<String>,
     /// The track's codec, if known.
     pub codec: Option<String>,
+    /// Whether this is the track of its kind that is playing (or shown) now.
+    pub selected: bool,
 }
 
 /// A cheap snapshot of the player's cached values.
@@ -145,6 +153,10 @@ struct Cache {
     /// While set and in the future, position reports from libmpv are ignored: a seek was just
     /// requested, and they still describe the place we are leaving.
     seek_hold_until: Option<Instant>,
+    /// Every track of the loaded file (audio, video and subtitles).
+    tracks: Vec<mpv::TrackInfo>,
+    /// The hardware decoder libmpv is using, if any.
+    hardware_decoder: Option<String>,
 }
 
 impl Cache {
@@ -155,6 +167,32 @@ impl Cache {
             display_height: 0,
             eof_reported: false,
             seek_hold_until: None,
+            tracks: Vec::new(),
+            hardware_decoder: None,
+        }
+    }
+
+    /// The tracks of one kind (`"audio"` or `"sub"`), in the file's order.
+    fn tracks_of(&self, kind: &str) -> Vec<Track> {
+        self.tracks
+            .iter()
+            .filter(|track| track.kind == kind)
+            .map(|track| Track {
+                id: track.id,
+                title: track.title.clone(),
+                lang: track.lang.clone(),
+                codec: track.codec.clone(),
+                selected: track.selected,
+            })
+            .collect()
+    }
+
+    /// Shows a track choice at once, before libmpv confirms it. `None` marks no track of that kind
+    /// as selected (subtitles off); for audio, "automatic" is not applied here because only libmpv
+    /// knows which track it picks.
+    fn mark_selected(&mut self, kind: &str, id: Option<i64>) {
+        for track in self.tracks.iter_mut().filter(|track| track.kind == kind) {
+            track.selected = Some(track.id) == id;
         }
     }
 
@@ -193,6 +231,23 @@ impl Cache {
             ("dwidth", _) => self.set_display_size(Some(0), None),
             ("dheight", Value::Int(v)) => self.set_display_size(None, Some(v)),
             ("dheight", _) => self.set_display_size(None, Some(0)),
+            ("track-list", Value::Tracks(tracks)) => {
+                if tracks != self.tracks {
+                    self.tracks = tracks;
+                    out.push(PlayerEvent::TracksChanged);
+                }
+            }
+            ("track-list", _) => {
+                if !self.tracks.is_empty() {
+                    self.tracks.clear();
+                    out.push(PlayerEvent::TracksChanged);
+                }
+            }
+            // "no" (or nothing) means software decoding.
+            ("hwdec-current", Value::Text(name)) => {
+                self.hardware_decoder = (!name.is_empty() && name != "no").then_some(name);
+            }
+            ("hwdec-current", _) => self.hardware_decoder = None,
             ("eof-reached", Value::Flag(true)) => self.report_end_of_file(out),
             // Seeking back from the end clears the flag: the next end of file is news again.
             ("eof-reached", Value::Flag(false)) => self.eof_reported = false,
@@ -407,28 +462,58 @@ impl Player {
         }
     }
 
-    /// The loaded file's audio tracks. **Stub** until milestone 2: empty.
+    /// The loaded file's audio tracks, in the file's order. Empty while nothing is loaded.
+    /// Refresh your menu when [`PlayerEvent::TracksChanged`] arrives.
     pub fn audio_tracks(&self) -> Vec<Track> {
-        Vec::new()
+        self.cache.tracks_of("audio")
     }
 
-    /// The loaded file's subtitle tracks. **Stub** until milestone 2: empty.
+    /// The loaded file's subtitle tracks, in the file's order (including ones added with
+    /// [`Player::add_subtitle_file`]). Empty while nothing is loaded.
     pub fn subtitle_tracks(&self) -> Vec<Track> {
-        Vec::new()
+        self.cache.tracks_of("sub")
     }
 
-    /// Picks an audio track by id; `None` lets the player choose. **Stub:** does nothing.
-    pub fn select_audio(&mut self, _id: Option<i64>) {}
+    /// Picks an audio track by id; `None` lets the player choose.
+    pub fn select_audio(&mut self, id: Option<i64>) {
+        if id.is_some() {
+            self.cache.mark_selected("audio", id);
+        }
+        let value = id.map_or_else(|| "auto".to_owned(), |id| id.to_string());
+        self.send(|mpv| mpv.command_async(0, &["set", "aid", value.as_str()]));
+    }
 
-    /// Picks a subtitle track by id; `None` turns subtitles off. **Stub:** does nothing.
-    pub fn select_subtitle(&mut self, _id: Option<i64>) {}
+    /// Picks a subtitle track by id; `None` turns subtitles off.
+    pub fn select_subtitle(&mut self, id: Option<i64>) {
+        self.cache.mark_selected("sub", id);
+        let value = id.map_or_else(|| "no".to_owned(), |id| id.to_string());
+        self.send(|mpv| mpv.command_async(0, &["set", "sid", value.as_str()]));
+    }
 
-    /// Loads an external subtitle file. **Stub:** always fails until milestone 2.
+    /// Loads an external subtitle file and shows it. Returns as soon as the request is queued;
+    /// if libmpv cannot read the file, a [`PlayerEvent::Error`] follows, and on success a
+    /// [`PlayerEvent::TracksChanged`] (the file appears in [`Player::subtitle_tracks`]).
     pub fn add_subtitle_file(&mut self, path: &Path) -> Result<(), PlayerError> {
-        Err(PlayerError::OpenFailed(format!(
-            "subtitles are not built yet (milestone 2): {}",
-            path.display()
-        )))
+        let Some(mpv) = &self.mpv else {
+            return Err(PlayerError::OpenFailed(format!(
+                "no player engine is running: {}",
+                path.display()
+            )));
+        };
+        let Some(text) = path.to_str() else {
+            return Err(PlayerError::OpenFailed(format!(
+                "the file name cannot be passed to the player: {}",
+                path.display()
+            )));
+        };
+        mpv.command_async(SUBTITLE_REQUEST, &["sub-add", text, "select"])
+            .map_err(|error| PlayerError::OpenFailed(error.to_string()))
+    }
+
+    /// The hardware decoder libmpv is using for the current video (for example `d3d11va`), or
+    /// `None` when it decodes in software or nothing is playing.
+    pub fn hardware_decoder(&self) -> Option<String> {
+        self.cache.hardware_decoder.clone()
     }
 
     /// A cheap snapshot of the cached values; safe to call every frame.
@@ -470,10 +555,15 @@ impl Player {
                     }
                 }
                 mpv::Event::CommandReply { userdata, error } => {
-                    if userdata == OPEN_REQUEST && error < 0 {
-                        out.push(PlayerEvent::Error(
-                            self.describe(error, "could not open the file"),
-                        ));
+                    if error < 0 {
+                        let what = match userdata {
+                            OPEN_REQUEST => Some("could not open the file"),
+                            SUBTITLE_REQUEST => Some("could not load the subtitle file"),
+                            _ => None,
+                        };
+                        if let Some(what) = what {
+                            out.push(PlayerEvent::Error(self.describe(error, what)));
+                        }
                     }
                 }
                 mpv::Event::Property { name, value } => {
@@ -583,6 +673,85 @@ mod tests {
         p.cache.seek_hold_until = None;
         p.cache.apply_property("time-pos", Value::Double(51.0), &mut out);
         assert_eq!(p.state().position, 51.0);
+    }
+
+    fn sample_tracks() -> Vec<mpv::TrackInfo> {
+        let track = |id: i64, kind: &str, lang: &str, selected: bool| mpv::TrackInfo {
+            id,
+            kind: kind.to_owned(),
+            lang: Some(lang.to_owned()),
+            title: None,
+            codec: Some("codec".to_owned()),
+            selected,
+        };
+        vec![
+            track(1, "video", "", true),
+            track(1, "audio", "eng", true),
+            track(2, "audio", "fra", false),
+            track(1, "sub", "eng", false),
+        ]
+    }
+
+    #[test]
+    fn tracks_are_split_by_kind_and_a_change_is_reported_once() {
+        let mut p = Player::with_defaults();
+        let mut out = Vec::new();
+        p.cache.apply_property("track-list", Value::Tracks(sample_tracks()), &mut out);
+        p.cache.apply_property("track-list", Value::Tracks(sample_tracks()), &mut out);
+        assert_eq!(out, vec![PlayerEvent::TracksChanged]);
+
+        let audio = p.audio_tracks();
+        assert_eq!(audio.iter().map(|t| (t.id, t.selected)).collect::<Vec<_>>(), [(1, true), (2, false)]);
+        assert_eq!(audio[1].lang.as_deref(), Some("fra"));
+        assert_eq!(p.subtitle_tracks().len(), 1, "the video track is in neither list");
+    }
+
+    #[test]
+    fn choosing_a_track_is_shown_at_once() {
+        let mut p = Player::with_defaults();
+        let mut out = Vec::new();
+        p.cache.apply_property("track-list", Value::Tracks(sample_tracks()), &mut out);
+
+        p.select_audio(Some(2));
+        let audio: Vec<_> = p.audio_tracks().iter().map(|t| t.selected).collect();
+        assert_eq!(audio, [false, true]);
+
+        p.select_subtitle(Some(1));
+        assert!(p.subtitle_tracks()[0].selected);
+        p.select_subtitle(None);
+        assert!(!p.subtitle_tracks()[0].selected, "subtitles are off");
+
+        // "Automatic" audio: only libmpv knows which track it will pick, so nothing changes here.
+        p.select_audio(None);
+        let audio: Vec<_> = p.audio_tracks().iter().map(|t| t.selected).collect();
+        assert_eq!(audio, [false, true]);
+    }
+
+    #[test]
+    fn unloading_clears_the_tracks_and_says_so_only_once() {
+        let mut cache = Cache::new();
+        let mut out = Vec::new();
+        cache.apply_property("track-list", Value::Tracks(sample_tracks()), &mut out);
+        cache.apply_property("track-list", Value::None, &mut out);
+        cache.apply_property("track-list", Value::None, &mut out);
+        assert!(cache.tracks.is_empty());
+        assert_eq!(out, vec![PlayerEvent::TracksChanged, PlayerEvent::TracksChanged]);
+    }
+
+    #[test]
+    fn the_hardware_decoder_reads_none_for_software_decoding() {
+        let mut p = Player::with_defaults();
+        let mut out = Vec::new();
+        p.cache.apply_property("hwdec-current", Value::Text("d3d11va".to_owned()), &mut out);
+        assert_eq!(p.hardware_decoder().as_deref(), Some("d3d11va"));
+        p.cache.apply_property("hwdec-current", Value::Text("no".to_owned()), &mut out);
+        assert_eq!(p.hardware_decoder(), None);
+        p.cache.apply_property("hwdec-current", Value::Text("d3d11va-copy".to_owned()), &mut out);
+        p.cache.apply_property("hwdec-current", Value::Text(String::new()), &mut out);
+        assert_eq!(p.hardware_decoder(), None);
+        p.cache.apply_property("hwdec-current", Value::Text("dxva2".to_owned()), &mut out);
+        p.cache.apply_property("hwdec-current", Value::None, &mut out);
+        assert_eq!(p.hardware_decoder(), None);
     }
 
     #[test]

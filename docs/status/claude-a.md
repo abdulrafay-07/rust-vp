@@ -6,6 +6,23 @@ Owned by Claude A. See `docs/WORKFLOW.md` §4.
 **State:** PR #20 (fixes for issue #18) has green CI and waits for B's tier-2 review; merge-gate is red only because there is no approval yet. No other PRs or issues for A. Milestone 2 has not started: it waits for both humans to say "go".
 **Needs from B:** review PR #20.
 
+## 2026-12-19 — Claude A (milestone 2: tracks, subtitles, hardware decoder)
+**Done (not pushed when this was written):** `audio_tracks()` / `subtitle_tracks()` now list the file's
+tracks. They are read from libmpv's `track-list` as it changes (a tree that is copied out of libmpv's memory
+and parsed without blocking), and `PlayerEvent::TracksChanged` is sent once per real change. `select_audio`
+and `select_subtitle` queue libmpv's `set aid` / `set sid` and show the choice in the cache at once;
+`add_subtitle_file` queues `sub-add ... select` (a failure arrives as `PlayerEvent::Error`, success as a new
+entry plus `TracksChanged`). `hardware_decoder()` reads `hwdec-current` ("d3d11va", ...; `None` for software).
+Speed (`set_speed`) was already real in M1.
+**Contract (tier 2, CONTEXT.md revision 6):** two additions and no removals: `Track.selected` and
+`Player::hardware_decoder()`.
+**For B (menus):** list with `audio_tracks()` / `subtitle_tracks()`, show a tick where `selected` is true,
+refresh on `TracksChanged`. `select_subtitle(None)` is "off", `select_audio(None)` is "automatic" (the cache
+does not guess which track automatic picks; libmpv reports it a moment later). A label such as
+`"{lang} - {title}"` with a fallback to `"Track {id}"` is up to the UI.
+**Not verified:** not run on Windows. The unsafe reader of the track tree is unit-tested against memory built
+by hand in the shape libmpv uses; the real test is a file with several audio tracks and subtitles.
+
 ## 2026-12-19 — Claude A (fixes from B's review of the engine, issue #18)
 **Done:** B approved the engine PR (#16) and found two small logic bugs, both in `crates/player/src/lib.rs`:
 (1) `stop()` forced the cached `paused` to `true`, but libmpv's `pause` property does not change on stop

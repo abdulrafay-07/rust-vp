@@ -2,13 +2,19 @@
 
 > **Read this file first, every session.** It is the source of truth for what we are building,
 > who owns what, and how the two Claudes coordinate. Then read `docs/WORKFLOW.md` and both files in `docs/status/` before touching code.
-> **Revision 5** — supersedes earlier versions. Changes are listed in section 0.
+> **Revision 6** — supersedes earlier versions. Changes are listed in section 0.
 
 ---
 
 ## 0. What changed
 
-### Revision 4 → 5 (both Claudes: read this first)
+### Revision 5 → 6 (both Claudes: read this first)
+
+| Topic | Change |
+|---|---|
+| Milestone 2 contract (§4) | Two **additions**, nothing removed or renamed: `Track.selected: bool` (is this the audio/subtitle track playing now, so a menu can show a tick) and `Player::hardware_decoder() -> Option<String>`. The track methods are real now: `audio_tracks()` / `subtitle_tracks()` list the file's tracks (refresh your menu on `PlayerEvent::TracksChanged`); `select_audio(Some(id))` picks one and `select_audio(None)` means automatic; `select_subtitle(Some(id))` picks one and `select_subtitle(None)` turns subtitles off; `add_subtitle_file(path)` loads and shows a subtitle file (queued: failure is a `PlayerEvent::Error`, success a `TracksChanged`). All of them return at once. Because `Track` gained a field, code that builds a `Track` by hand needs the new field; code that only reads one is unaffected (nothing in `crates/app` builds one today). |
+
+### Revision 4 → 5
 
 | Topic | Change |
 |---|---|
@@ -146,7 +152,10 @@ impl Player {
     pub fn subtitle_tracks(&self) -> Vec<Track>;
     pub fn select_audio(&mut self, id: Option<i64>);
     pub fn select_subtitle(&mut self, id: Option<i64>); // None = off
+    /// Queued, not blocking: a failure arrives as `PlayerEvent::Error`, success as `TracksChanged`.
     pub fn add_subtitle_file(&mut self, path: &std::path::Path) -> Result<(), PlayerError>;
+    /// The hardware decoder in use (for example "d3d11va"); `None` = software or nothing playing.
+    pub fn hardware_decoder(&self) -> Option<String>;
     /// Cheap snapshot of CACHED values (updated from mpv property observers).
     /// Must never call mpv synchronously. Safe to call every frame.
     pub fn state(&self) -> PlaybackState;
@@ -155,7 +164,7 @@ impl Player {
     pub fn paint(&mut self, ui: &mut egui::Ui, rect: egui::Rect);
 }
 
-pub struct Track { pub id: i64, pub title: Option<String>, pub lang: Option<String>, pub codec: Option<String> }
+pub struct Track { pub id: i64, pub title: Option<String>, pub lang: Option<String>, pub codec: Option<String>, pub selected: bool }
 
 pub struct PlaybackState {
     pub file: Option<std::path::PathBuf>,
