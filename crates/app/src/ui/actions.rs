@@ -11,7 +11,7 @@ pub enum Action {
     /// Replace the playlist with these files and play the first.
     OpenFiles(Vec<PathBuf>),
     /// Files were dropped on the window. `shift`: Shift was held (add instead of replace).
-    Dropped { files: Vec<PathBuf>, shift: bool },
+    Dropped { files: Vec<PathBuf>, subtitle: Option<PathBuf>, shift: bool },
     /// Answer to the "add or replace?" bar after a drop.
     DropAdd,
     DropReplace,
@@ -22,8 +22,6 @@ pub enum Action {
     SubtitleDialog,
     /// Show this subtitle file (loaded from disk).
     LoadSubtitle(PathBuf),
-    /// Show this subtitle file for the video that is being opened (once it has loaded).
-    LoadSubtitleAfterOpen(PathBuf),
     /// `None` = automatic.
     SelectAudio(Option<i64>),
     /// `None` = subtitles off.

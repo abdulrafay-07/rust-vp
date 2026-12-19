@@ -84,7 +84,8 @@ pub struct App {
     /// A subtitle file dropped together with a video: loaded once that video has loaded.
     pending_subtitle: Option<PathBuf>,
     /// Files just dropped on the window while a playlist exists: waiting for "add or replace?".
-    pending_drop: Option<Vec<PathBuf>>,
+    /// (the files, a subtitle file dropped with them).
+    pending_drop: Option<(Vec<PathBuf>, Option<PathBuf>)>,
     /// The last file ended and the playlist had nothing after it: nothing is playing any more,
     /// even though libmpv keeps the last picture (`keep-open`). Adding files then starts them.
     finished: bool,
@@ -285,8 +286,8 @@ impl App {
                 out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitle));
             } else {
                 // Holding Shift while dropping adds to the playlist instead of replacing it.
-                out.push(Action::Dropped { files: media, shift: shift_held(i.modifiers.shift) });
-                out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitleAfterOpen));
+                let subtitle = subtitles.into_iter().next();
+                out.push(Action::Dropped { files: media, subtitle, shift: shift_held(i.modifiers.shift) });
             }
         });
         if ctx.egui_wants_keyboard_input() {
@@ -341,35 +342,34 @@ impl App {
                 return;
             }
             Action::SubtitleDialog => return self.start_dialog(ctx, DialogKind::Subtitle),
-            Action::Dropped { files, shift } => {
+            Action::Dropped { files, subtitle, shift } => {
                 if self.playlist.is_empty() {
-                    return self.apply(ctx, Action::OpenFiles(files));
+                    self.apply(ctx, Action::OpenFiles(files));
+                    self.pending_subtitle = subtitle;
+                } else if shift {
+                    self.apply(ctx, Action::AddFiles(files));
+                } else {
+                    // Something is in the playlist: do not guess, ask. The subtitle waits with the
+                    // files, so cancelling forgets both.
+                    self.pending_drop = Some((files, subtitle));
                 }
-                if shift {
-                    return self.apply(ctx, Action::AddFiles(files));
-                }
-                // Something is in the playlist: do not guess, ask.
-                self.pending_drop = Some(files);
                 return;
             }
             Action::DropAdd => {
-                if let Some(files) = self.pending_drop.take() {
-                    return self.apply(ctx, Action::AddFiles(files));
+                if let Some((files, _)) = self.pending_drop.take() {
+                    self.apply(ctx, Action::AddFiles(files));
                 }
                 return;
             }
             Action::DropReplace => {
-                if let Some(files) = self.pending_drop.take() {
-                    return self.apply(ctx, Action::OpenFiles(files));
+                if let Some((files, subtitle)) = self.pending_drop.take() {
+                    self.apply(ctx, Action::OpenFiles(files));
+                    self.pending_subtitle = subtitle;
                 }
                 return;
             }
             Action::DropCancel => {
                 self.pending_drop = None;
-                return;
-            }
-            Action::LoadSubtitleAfterOpen(path) => {
-                self.pending_subtitle = Some(path);
                 return;
             }
             Action::OpenDialog => return self.start_dialog(ctx, DialogKind::Open),
@@ -533,7 +533,6 @@ impl App {
             | Action::ToggleShuffle
             | Action::CycleRepeat
             | Action::TogglePlaylistPanel
-            | Action::LoadSubtitleAfterOpen(_)
             | Action::Dropped { .. }
             | Action::DropAdd
             | Action::DropReplace
@@ -651,7 +650,7 @@ impl eframe::App for App {
             });
         }
 
-        if let Some(files) = &self.pending_drop {
+        if let Some((files, _)) = &self.pending_drop {
             egui::Panel::top("drop").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(format!("{} dropped:", if files.len() == 1 { "1 file".to_owned() } else { format!("{} files", files.len()) }));
