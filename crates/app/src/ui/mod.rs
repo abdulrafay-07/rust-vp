@@ -546,6 +546,11 @@ impl eframe::App for App {
         }
         let state = self.player.as_ref().ok().map(Player::state);
         if let Some(st) = &state {
+            // The last file ended earlier, but the user has since started it again (seeked back
+            // and pressed play): something is playing, so "add files" must not replace it.
+            if self.finished && !st.paused && st.duration > 0.0 && st.position < st.duration - 1.0 {
+                self.finished = false;
+            }
             // Volume and mute are remembered as soon as they change.
             if (st.volume - self.settings.volume).abs() > 0.01 || st.muted != self.settings.muted {
                 self.settings.volume = st.volume;
