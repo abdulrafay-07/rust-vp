@@ -3,7 +3,8 @@
 use eframe::egui;
 use rust_vp_player::PlaybackState;
 
-use super::actions::{Action, seek_commit};
+use super::actions::{Action, seek_commit, track_label};
+use rust_vp_player::Track;
 use crate::playlist::Repeat;
 
 /// `m:ss`, or `h:mm:ss` from one hour up. Unknown/negative/NaN counts as zero.
@@ -25,6 +26,10 @@ pub struct PlaylistInfo<'a> {
     pub has_items: bool,
     /// Recently opened files, newest first.
     pub recent: &'a [String],
+    pub audio: &'a [Track],
+    pub subtitles: &'a [Track],
+    /// The hardware decoder in use (e.g. "d3d11va"); `None` = software decoding or nothing playing.
+    pub hardware: Option<&'a str>,
     pub shuffle: bool,
     pub repeat: Repeat,
     pub panel_open: bool,
@@ -111,6 +116,37 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
             vol.surrender_focus();
         }
         ui.label(format!("{:.0}%", st.volume));
+        ui.add_enabled_ui(loaded, |ui| {
+            ui.menu_button("Audio", |ui| {
+                if ui.button("Automatic").clicked() {
+                    actions.push(Action::SelectAudio(None));
+                    ui.close();
+                }
+                for track in list.audio {
+                    if ui.selectable_label(track.selected, track_label(track)).clicked() {
+                        actions.push(Action::SelectAudio(Some(track.id)));
+                        ui.close();
+                    }
+                }
+            });
+            ui.menu_button("Subtitles", |ui| {
+                if ui.selectable_label(!list.subtitles.iter().any(|t| t.selected), "Off").clicked() {
+                    actions.push(Action::SelectSubtitle(None));
+                    ui.close();
+                }
+                for track in list.subtitles {
+                    if ui.selectable_label(track.selected, track_label(track)).clicked() {
+                        actions.push(Action::SelectSubtitle(Some(track.id)));
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.button("Load subtitle file...").clicked() {
+                    actions.push(Action::SubtitleDialog);
+                    ui.close();
+                }
+            });
+        });
         if ui.selectable_label(list.shuffle, "Shuffle").clicked() {
             actions.push(Action::ToggleShuffle);
         }
@@ -122,6 +158,13 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
         }
         if ui.button("Fullscreen").clicked() {
             actions.push(Action::ToggleFullscreen);
+        }
+        if loaded {
+            ui.weak(match list.hardware {
+                Some(_) => "GPU decoding",
+                None => "CPU decoding",
+            })
+            .on_hover_text(list.hardware.unwrap_or("software decoding"));
         }
     });
     actions
