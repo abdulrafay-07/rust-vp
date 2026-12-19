@@ -39,8 +39,13 @@ pub struct App {
     settings: Settings,
     /// Writes `settings` on its own thread (None when there is no place to store them).
     saver: Option<Saver>,
-    /// Where the file being opened was left off; applied once it has loaded.
-    pending_resume: Option<f64>,
+    /// The file being opened and where it was left off; applied once THAT file has loaded.
+    pending_resume: Option<(String, f64)>,
+    /// A resume seek was made: keep the saved position until playback has got past it, so a
+    /// seek that was ignored cannot make the next 5 s tick delete it.
+    resume_guard: Option<f64>,
+    /// The file being opened; if opening fails it leaves the recent list again.
+    opening: Option<String>,
     /// The file that has finished loading (positions are only remembered for it).
     loaded_file: Option<String>,
     last_position_save: Instant,
@@ -73,16 +78,23 @@ impl App {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64);
         let config = settings::config_file();
-        let settings = config.as_deref().map(settings::load).unwrap_or_default();
+        let loaded = config.as_deref().map(settings::load);
+        let (settings, saving_allowed, problem) = match loaded {
+            Some(l) => (l.settings, l.saving_allowed, l.problem),
+            None => (Settings::default(), false, None),
+        };
         let mut app = Self {
             player: Player::new(cc),
-            notice: None,
+            notice: problem,
             dialog: None,
             controls: controls::ControlsState::default(),
             playlist: Playlist::new(seed),
             show_playlist: files.len() > 1,
-            saver: config.map(Saver::start),
+            // Never write over a settings file that could not be read (see `settings::load`).
+            saver: config.filter(|_| saving_allowed).map(Saver::start),
             pending_resume: None,
+            resume_guard: None,
+            opening: None,
             loaded_file: None,
             last_position_save: Instant::now(),
             audio: Vec::new(),
@@ -121,21 +133,36 @@ impl App {
         let Some(file) = state.file.map(|f| f.to_string_lossy().into_owned()) else { return };
         // Only for a file that has finished loading: right after opening, the numbers can still
         // belong to the previous file.
-        if self.loaded_file.as_deref() == Some(file.as_str())
-            && self.settings.record_position(&file, state.position, state.duration)
-        {
+        if self.loaded_file.as_deref() != Some(file.as_str()) {
+            return;
+        }
+        // After a resume seek, wait until playback has got to the saved place.
+        if let Some(target) = self.resume_guard {
+            if state.position + 5.0 < target {
+                return;
+            }
+            self.resume_guard = None;
+        }
+        if self.settings.record_position(&file, state.position, state.duration) {
             self.persist();
         }
     }
 
-    /// Starts playing a file; a failure shows in the notice bar.
-    fn play(&mut self, path: &Path) {
+    /// Starts playing a file; a failure shows in the notice bar. `chosen` is true when the user
+    /// picked this file (it goes into the recent list), false for the playlist moving on by itself.
+    fn play(&mut self, path: &Path, chosen: bool) {
         self.notice = None;
+        // Keep where the file we are leaving was, before the numbers change.
+        self.remember_position(true);
         if self.player.is_ok() {
             let name = path.to_string_lossy().into_owned();
-            self.pending_resume = self.settings.resume_for(&name);
-            self.settings.add_recent(&name);
-            self.persist();
+            self.pending_resume = self.settings.resume_for(&name).map(|seconds| (name.clone(), seconds));
+            self.resume_guard = None;
+            if chosen {
+                self.settings.add_recent(&name);
+                self.persist();
+            }
+            self.opening = Some(name);
         }
         if let Ok(player) = &mut self.player
             && let Err(error) = player.open(path)
@@ -146,13 +173,13 @@ impl App {
 
     fn play_current(&mut self) {
         if let Some(path) = self.playlist.current().map(Path::to_path_buf) {
-            self.play(&path);
+            self.play(&path, true);
         }
     }
 
     fn play_selected(&mut self, path: Option<PathBuf>) {
         if let Some(path) = path {
-            self.play(&path);
+            self.play(&path, true);
         }
     }
 
@@ -292,6 +319,10 @@ impl App {
             Action::RemoveAt(index) => return self.playlist.remove(index),
             Action::MoveItem { from, to } => return self.playlist.move_item(from, to),
             Action::ClearPlaylist => return self.playlist.clear(),
+            Action::ClearHistory => {
+                self.settings.clear_history();
+                return self.persist();
+            }
             Action::ToggleShuffle => {
                 let on = !self.playlist.shuffle();
                 self.playlist.set_shuffle(on);
@@ -305,6 +336,9 @@ impl App {
                 return self.persist();
             }
             _ => {}
+        }
+        if matches!(action, Action::Stop) {
+            self.remember_position(true);
         }
         let Ok(player) = &mut self.player else { return };
         // Keys must not poke the player when nothing is loaded (the buttons are greyed out then).
@@ -362,10 +396,19 @@ impl eframe::App for App {
         // Drain events first, so `state()` below is fresh.
         let mut file_ended = false;
         let mut file_loaded = false;
+        let mut settings_changed = false;
         if let Ok(player) = &mut self.player {
             for event in player.poll_events() {
                 match event {
-                    PlayerEvent::Error(text) => self.notice = Some(text),
+                    PlayerEvent::Error(text) => {
+                        self.notice = Some(text);
+                        // The file being opened could not be played: do not keep offering it.
+                        if let Some(name) = self.opening.take()
+                            && self.settings.remove_recent(&name)
+                        {
+                            settings_changed = true;
+                        }
+                    }
                     PlayerEvent::FileLoaded => file_loaded = true,
                     PlayerEvent::EndOfFile => file_ended = true,
                     PlayerEvent::TracksChanged => {
@@ -376,13 +419,19 @@ impl eframe::App for App {
             }
             self.hardware = player.hardware_decoder();
         }
+        if settings_changed {
+            self.persist();
+        }
         if file_loaded {
             self.notice = None;
+            self.opening = None;
             if let Ok(player) = &mut self.player {
                 self.loaded_file = player.state().file.map(|f| f.to_string_lossy().into_owned());
-                // Carry on where the file was left off last time.
-                if let Some(seconds) = self.pending_resume.take() {
+                // Carry on where the file was left off last time, if this is that file.
+                let loaded = self.loaded_file.as_deref();
+                if let Some((_, seconds)) = self.pending_resume.take_if(|(name, _)| loaded == Some(name.as_str())) {
                     player.seek_to(seconds);
+                    self.resume_guard = Some(seconds);
                 }
             }
         }
@@ -393,8 +442,9 @@ impl eframe::App for App {
             {
                 self.persist();
             }
-            let next = self.playlist.on_end_of_file();
-            self.play_selected(next);
+            if let Some(next) = self.playlist.on_end_of_file() {
+                self.play(&next, false);
+            }
         }
         let state = self.player.as_ref().ok().map(Player::state);
         if let Some(st) = &state {
