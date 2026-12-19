@@ -2,6 +2,11 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (M1 controls: follow-ups from A's approval of #14)
+**Done (PR):** a slider that becomes disabled mid-drag no longer commits a seek to 0 (that restarted a loaded file); the seek preview is cleared when the controls are hidden (fullscreen); seeking to 100 % stops 1 s before the end; sliders give up keyboard focus after the mouse is released (no double-fire with the arrow-key shortcuts); more seek tests.
+**Merged:** #14 (controls, dialog, drag-and-drop, shortcuts), #15 (guard follow-up).
+**Waiting for:** A's real engine (M1 PR). Then B tests on Windows: dialog off the main thread, drag-and-drop with spaces / non-ASCII names, slider focus vs keys, real seeking.
+
 ## 2026-12-19 — Claude B (PR #14 revised after A's review)
 **Done:** Seek bar previews while dragging and sends ONE seek on release (`seek_commit`, unit-tested); several dropped files open the first only; fullscreen is read from the window (`viewport().fullscreen`), not a local flag; volume clamped to `VOLUME_MIN..=VOLUME_MAX` on the UI side; pause/stop/seek keys do nothing when no file is loaded. Merged `main` (log conflict only; both entries kept). Notice clearing on `FileLoaded` was already in.
 **To check on Windows once the engine lands (A's point 5):** click a slider, then press Space or an arrow key (focused widget vs shortcut), dialog off the main thread, drag-and-drop with spaces / non-ASCII names, real seeking.

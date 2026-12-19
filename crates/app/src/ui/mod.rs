@@ -186,6 +186,9 @@ impl eframe::App for App {
             egui::Panel::bottom("controls")
                 .exact_size(64.0)
                 .show(ui, |ui| pending.extend(controls::show(ui, state.as_ref(), &mut self.controls)));
+        } else {
+            // Controls hidden (fullscreen): a half-finished seek drag must not fire later.
+            self.controls.seek_preview = None;
         }
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::BLACK)).show(ui, |ui| {
