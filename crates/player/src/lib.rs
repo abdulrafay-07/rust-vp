@@ -43,6 +43,14 @@ pub const VOLUME_MAX: f64 = 150.0;
 pub const SPEED_MIN: f64 = 0.25;
 /// Fastest accepted playback speed.
 pub const SPEED_MAX: f64 = 4.0;
+/// Largest accepted subtitle shift towards earlier, in seconds (negative).
+pub const SUBTITLE_DELAY_MIN: f64 = -60.0;
+/// Largest accepted subtitle shift towards later, in seconds.
+pub const SUBTITLE_DELAY_MAX: f64 = 60.0;
+/// Smallest accepted subtitle size factor (1.0 = normal).
+pub const SUBTITLE_SCALE_MIN: f64 = 0.3;
+/// Largest accepted subtitle size factor (1.0 = normal).
+pub const SUBTITLE_SCALE_MAX: f64 = 3.0;
 
 /// The request id of the `loadfile` command, so that its answer can be told apart from the
 /// answers to seeks and the like.
@@ -85,6 +93,11 @@ pub struct PlaybackState {
     pub speed: f64,
     /// Width and height of the video picture, once known.
     pub video_size: Option<(u32, u32)>,
+    /// Subtitle shift in seconds (positive = later), `-60.0..=60.0`; `0.0` by default.
+    pub subtitle_delay: f64,
+    /// Subtitle text size factor, `0.3..=3.0`; `1.0` is normal. It scales text subtitles (such as
+    /// `.srt`), not picture-based ones (such as DVD or Blu-ray subtitles).
+    pub subtitle_scale: f64,
 }
 
 impl Default for PlaybackState {
@@ -98,6 +111,8 @@ impl Default for PlaybackState {
             muted: false,
             speed: 1.0,
             video_size: None,
+            subtitle_delay: 0.0,
+            subtitle_scale: 1.0,
         }
     }
 }
@@ -225,6 +240,12 @@ impl Cache {
             ("volume", Value::Double(v)) => self.state.volume = v.clamp(VOLUME_MIN, VOLUME_MAX),
             ("mute", Value::Flag(muted)) => self.state.muted = muted,
             ("speed", Value::Double(v)) => self.state.speed = v.clamp(SPEED_MIN, SPEED_MAX),
+            ("sub-delay", Value::Double(v)) => {
+                self.state.subtitle_delay = v.clamp(SUBTITLE_DELAY_MIN, SUBTITLE_DELAY_MAX);
+            }
+            ("sub-scale", Value::Double(v)) => {
+                self.state.subtitle_scale = v.clamp(SUBTITLE_SCALE_MIN, SUBTITLE_SCALE_MAX);
+            }
             ("path", Value::Text(path)) => self.state.file = Some(PathBuf::from(path)),
             ("path", _) => self.state.file = None,
             ("dwidth", Value::Int(v)) => self.set_display_size(Some(v), None),
@@ -462,6 +483,26 @@ impl Player {
         }
     }
 
+    /// Shifts the subtitles in time: positive shows them later, negative earlier. In seconds;
+    /// clamped to `-60.0..=60.0`. It stays as set until changed (it is not reset by a new file).
+    pub fn set_subtitle_delay(&mut self, seconds: f64) {
+        if seconds.is_finite() {
+            let seconds = seconds.clamp(SUBTITLE_DELAY_MIN, SUBTITLE_DELAY_MAX);
+            self.cache.state.subtitle_delay = seconds;
+            self.send(|mpv| mpv.set_double("sub-delay", seconds));
+        }
+    }
+
+    /// Sets the size of subtitle text; `1.0` is normal, clamped to `0.3..=3.0`. It scales text
+    /// subtitles, not picture-based ones (DVD or Blu-ray).
+    pub fn set_subtitle_scale(&mut self, factor: f64) {
+        if factor.is_finite() {
+            let factor = factor.clamp(SUBTITLE_SCALE_MIN, SUBTITLE_SCALE_MAX);
+            self.cache.state.subtitle_scale = factor;
+            self.send(|mpv| mpv.set_double("sub-scale", factor));
+        }
+    }
+
     /// The loaded file's audio tracks, in the file's order. Empty while nothing is loaded.
     /// Refresh your menu when [`PlayerEvent::TracksChanged`] arrives.
     pub fn audio_tracks(&self) -> Vec<Track> {
@@ -624,6 +665,44 @@ mod tests {
         assert_eq!(p.state().speed, SPEED_MIN);
         p.set_speed(f64::INFINITY);
         assert_eq!(p.state().speed, SPEED_MIN);
+    }
+
+    #[test]
+    fn subtitle_delay_and_scale_clamp_ignore_nonsense_and_show_at_once() {
+        let mut p = Player::with_defaults();
+        assert_eq!((p.state().subtitle_delay, p.state().subtitle_scale), (0.0, 1.0));
+
+        p.set_subtitle_delay(0.5);
+        assert_eq!(p.state().subtitle_delay, 0.5);
+        p.set_subtitle_delay(-500.0);
+        assert_eq!(p.state().subtitle_delay, SUBTITLE_DELAY_MIN);
+        p.set_subtitle_delay(500.0);
+        assert_eq!(p.state().subtitle_delay, SUBTITLE_DELAY_MAX);
+        p.set_subtitle_delay(f64::NAN);
+        assert_eq!(p.state().subtitle_delay, SUBTITLE_DELAY_MAX, "nonsense changes nothing");
+
+        p.set_subtitle_scale(1.5);
+        assert_eq!(p.state().subtitle_scale, 1.5);
+        p.set_subtitle_scale(0.0);
+        assert_eq!(p.state().subtitle_scale, SUBTITLE_SCALE_MIN);
+        p.set_subtitle_scale(100.0);
+        assert_eq!(p.state().subtitle_scale, SUBTITLE_SCALE_MAX);
+        p.set_subtitle_scale(f64::INFINITY);
+        assert_eq!(p.state().subtitle_scale, SUBTITLE_SCALE_MAX, "nonsense changes nothing");
+    }
+
+    #[test]
+    fn libmpv_reports_of_subtitle_delay_and_scale_fill_the_cache_clamped() {
+        let mut cache = Cache::new();
+        let mut out = Vec::new();
+        cache.apply_property("sub-delay", Value::Double(-1.25), &mut out);
+        cache.apply_property("sub-scale", Value::Double(2.0), &mut out);
+        assert_eq!((cache.state.subtitle_delay, cache.state.subtitle_scale), (-1.25, 2.0));
+        cache.apply_property("sub-delay", Value::Double(1000.0), &mut out);
+        cache.apply_property("sub-scale", Value::Double(0.01), &mut out);
+        assert_eq!(cache.state.subtitle_delay, SUBTITLE_DELAY_MAX);
+        assert_eq!(cache.state.subtitle_scale, SUBTITLE_SCALE_MIN);
+        assert!(out.is_empty(), "these are settings, not events");
     }
 
     #[test]
