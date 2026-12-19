@@ -46,4 +46,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: node --test .github/scripts/
+      - run: node --test .github/scripts/tier.test.js
