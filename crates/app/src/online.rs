@@ -175,7 +175,8 @@ fn describe(body: &str) -> String {
     let list = object.get("subtitles").and_then(Value::as_array);
     let first = list.and_then(|l| l.first()).map(|entry| {
         let fields: Vec<&str> = entry.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
-        let link: String = entry.get("url").and_then(Value::as_str).unwrap_or("-").chars().take(80).collect();
+        // Without the query part: SubDL puts the app's key there.
+        let link: String = entry.get("url").and_then(Value::as_str).and_then(|u| u.split(['?', '#']).next()).unwrap_or("-").chars().take(80).collect();
         format!(" url={link} first[{}]", fields.join(","))
     });
     format!("fields [{}], {} subtitles{}", keys.join(","), list.map_or(0, Vec::len), first.unwrap_or_default())
@@ -269,6 +270,10 @@ fn hit_from_json(entry: &Value) -> Option<Hit> {
 /// Turns the link of a search result into a download address, only ever on SubDL's download host:
 /// a reply must not be able to send the app to some other site.
 pub fn download_url(link: &str) -> Option<String> {
+    // SubDL appends `?api_key=...` (the app's own key) to the links in its replies. Everything from the
+    // `?` on is dropped at once: the key must never be kept, shown or sent again, and the download
+    // works without it (anonymous downloads have their own limit per internet address).
+    let link = link.split(['?', '#']).next().unwrap_or("");
     let path = link.strip_prefix(DOWNLOAD_HOST).unwrap_or(link);
     // With or without the leading slash.
     let path = format!("/{}", path.strip_prefix('/').unwrap_or(path));
@@ -405,7 +410,11 @@ mod tests {
         assert_eq!(download_url("https://evil.example/subtitle/1.zip"), None);
         assert_eq!(download_url("/subtitle/../secret"), None);
         assert_eq!(download_url("/other/1.zip"), None);
-        assert_eq!(download_url("/subtitle/1.zip?api_key=x"), None, "no query strings");
+        assert_eq!(
+            download_url("/subtitle/1.zip?api_key=secret").as_deref(),
+            Some("https://dl.subdl.com/subtitle/1.zip"),
+            "the query part (SubDL puts the key there) is dropped"
+        );
         assert_eq!(download_url("subtitle/1.zip").as_deref(), Some("https://dl.subdl.com/subtitle/1.zip"), "no leading slash is fine");
         assert_eq!(download_url("/subtitle//x.zip"), None);
     }
@@ -447,6 +456,16 @@ mod tests {
         assert_eq!(describe(r#"{"status":true,"subtitles":[]}"#), "fields [status,subtitles], 0 subtitles");
         let text = describe(r#"{"subtitles":[{"url":"/subtitle/1-2.zip","name":"x"}]}"#);
         assert!(text.contains("1 subtitles") && text.contains("url=/subtitle/1-2.zip"), "{text}");
+    }
+
+    #[test]
+    fn the_key_that_subdl_puts_in_links_never_survives() {
+        let body = r#"{"subtitles":[{"release_name":"A","match_score":0.9,"url":"/subtitle/784331-1771259.zip?api_key=subdl_SECRET"}]}"#;
+        let hits = parse_hits(body).expect("valid reply");
+        assert_eq!(hits.len(), 1, "a link with a query part is still a usable link");
+        assert_eq!(hits[0].url, "https://dl.subdl.com/subtitle/784331-1771259.zip");
+        assert!(!describe(body).contains("SECRET") && !describe(body).contains("api_key"));
+        assert!(!format!("{hits:?}").contains("SECRET"));
     }
 
     #[test]
