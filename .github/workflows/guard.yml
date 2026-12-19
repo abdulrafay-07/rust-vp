@@ -1,16 +1,16 @@
 # Ownership guard + PR tier labels + merge gate (docs/WORKFLOW.md §5, §6).
 # Posts the required checks `ownership-guard` and `merge-gate` on the PR's head commit via the API.
 #
-# SECURITY: `pull_request_target` and `workflow_run` run THIS file as it is on the default branch,
+# SECURITY: `workflow_run` runs THIS file as it is on the default branch,
 # so a PR cannot edit the checks that judge it. These jobs only call the GitHub API and run
 # scripts from the default branch; they never check out or execute PR code.
 name: guard
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, edited]   # `edited` also covers a changed base branch
   workflow_run:
-    # `review-event` is a no-op workflow that fires on every review; because `workflow_run` always runs
-    # the default-branch copy of THIS file, review-triggered evaluation never comes from PR code.
+    # Every PR push fires `ai-review` (its job is skipped unless the PR is tier 1) and every review
+    # fires the no-op `review-event`; when either completes, THIS file runs from the default branch,
+    # so PR code can never change how a PR is judged. (A direct `pull_request_target` trigger was
+    # removed: those runs failed at start-up on GitHub, cause not visible from the API.)
     workflows: [ai-review, review-event]
     types: [completed]
 permissions:
@@ -19,7 +19,7 @@ permissions:
   issues: write
   checks: write
 concurrency:
-  group: guard-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  group: guard-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: true
 jobs:
   evaluate:

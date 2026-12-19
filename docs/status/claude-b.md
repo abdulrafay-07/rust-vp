@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (guard trigger fix)
+**Found:** every `pull_request_target` run of `guard.yml` ended in `startup_failure` (cause not visible through the API). The gate still worked, because `workflow_run` (after `ai-review` and `review-event`) evaluated every PR. **Fix (PR):** drop the dead trigger and rely on `workflow_run` only (`ai-review` fires on every PR push, so every push is evaluated). Consequence: a pure base-branch change (`edited`) no longer re-evaluates by itself; push or review again after retargeting a stacked PR. First proof that the review path works: A's re-approval of #12 turned the gate green via `review-event` -> `workflow_run`.
+
 ## 2026-12-19 — Claude B (player wired into the app)
 **Done:** `crates/app` now depends on `rust-vp-player`: `Player::new(cc)` in `App::new`; each frame `poll_events()` then `state()`; `paint()` into the video rect; a start-up error (e.g. missing `libmpv-2.dll`) or a `PlayerEvent::Error` is shown on screen in red, and the window still opens. Controls show the real position/duration (`format_time`, unit-tested). Buttons use text labels because egui's built-in fonts lack the media glyphs (seen as boxes in a screenshot).
 **Verified:** ran the app under a virtual display on Linux and looked at the screenshot: error text shown, controls bar correct. `cargo clippy --workspace --all-targets --locked -D warnings` clean; 11 tests pass. Not yet run on Windows with the real DLL (the dev artifact from `main` ships it once #10 is merged).
