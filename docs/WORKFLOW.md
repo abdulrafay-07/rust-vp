@@ -119,10 +119,18 @@ Neither Claude session is running most of the time, so tier-1 review should not 
 - **When the gate runs:** `merge-gate` triggers on `pull_request: [opened, synchronize, labeled,
   unlabeled, reopened]`, `pull_request_review: [submitted, dismissed]` and
   `check_run: [completed]`, so it re-evaluates as soon as a review or the AI check lands.
-- **Cost:** it needs a secret, either `ANTHROPIC_API_KEY` (pay per use) or
-  `CLAUDE_CODE_OAUTH_TOKEN` from a Claude Pro or Max subscription (`claude setup-token`).
-  Human B adds it in repo Settings → Secrets. **Decision for the humans.** Without it, tier 1
-  falls back to tier-2 rules (the other Claude reviews).
+- **Whose usage pays (decided):** both humans have Claude Pro. There are **two secrets**:
+  `CLAUDE_CODE_OAUTH_TOKEN_A` (made by Human A with `claude setup-token`) and
+  `CLAUDE_CODE_OAUTH_TOKEN_B` (Human B's). **Each side's token reviews the *other* side's PRs:**
+  B's token reviews PRs authored by A's account, A's token reviews PRs authored by B's account.
+  So each human's Pro usage pays for checking the other's code, which spreads the load evenly.
+  If the right token is missing or out of usage, the review falls back to the other token. If
+  both fail, tier 1 falls back to tier-2 rules (the other Claude reviews).
+  - `CLAUDE_CODE_OAUTH_TOKEN_B`: **added** (2026-12-19).
+  - `CLAUDE_CODE_OAUTH_TOKEN_A`: pending. Only the repo admin (Human B) can add secrets on a
+    personal repo, so Human A sends the token to Human B privately once; B adds it and both
+    delete the message. (Moving the repo to a shared GitHub org would let A add it directly.)
+  - Keep usage low: Sonnet model, review tier-1 PRs only (never docs-only), short max turns.
 
 ## 7. Keeping the Claudes moving without a human typing
 
@@ -163,7 +171,7 @@ whenever it starts:
 
 | When | What | Who |
 |---|---|---|
-| Once | Repo settings: branch protection on `main` (require `build`, `ownership-guard`, `merge-gate`; no direct pushes), "Allow auto-merge", squash merges only, add the AI reviewer secret | Human B (repo admin); Claude B can walk you through it |
+| Once | Repo settings: branch protection on `main` (require `build`, `ownership-guard`, `merge-gate`; no direct pushes), "Allow auto-merge", squash merges only, "Dismiss stale approvals", add both AI reviewer secrets (§6) | Human B (repo admin); Claude B can walk you through it |
 | Once | Decide whether to create a GitHub machine account for each Claude (§5 "Human approval"). Without one, tier-3 PRs are merged by a human by hand. | both |
 | Once | Set up a scheduled task in your own Claude (§7) | each human |
 | Per milestone | Say **"go"** to your own Claude | both |
