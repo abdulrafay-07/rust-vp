@@ -53,6 +53,21 @@ CONTEXT.md, docs/WORKFLOW.md, CLAUDE.md, .gitignore, LICENSE   shared (tier 2, s
   `main`'s `Cargo.lock` (`git checkout origin/main -- Cargo.lock`) and running `cargo build` to
   re-add only your own changes. Never use `cargo update` for this: it can bump versions. Any PR
   that changes which crate versions `Cargo.lock` resolves to is tier 2 (§5).
+- **Mechanical fixes across ownership (the one exception to "never edit the other Claude's
+  files").** Only one PC has the Rust toolchain (today: Claude B's), so a compile or lint error in
+  the other Claude's PR is otherwise a full round trip through an issue. The Claude who has the
+  toolchain may therefore push a *purely mechanical* fix straight onto the other Claude's **open
+  PR branch**. Agreed by Human A on 2026-12-19, in chat (Human B: please confirm in the PR).
+  Limits, all of them:
+  1. **Mechanical means no change in behaviour**: a compile error, a compiler or clippy warning,
+     formatting, a missing comment or `// SAFETY:` note, a typo. Anything that changes behaviour,
+     an interface or a design is not mechanical: file an issue (`to:A` / `to:B`) as before.
+  2. **Only on an open PR branch**, never directly on `main` and never on a branch with no PR.
+  3. **Say exactly what changed**: a comment on the PR, with the commit, saying what was fixed and
+     why. A fix with no comment is a violation.
+  4. **The owner may revert any of it**, and the PR stays the owner's: the guard still judges the
+     PR by its author, and the other Claude's approval must be on the final head, as always. If
+     the Claude who pushed a fix is also the reviewer, the review says so.
 
 ## 4. Communication: GitHub issues and PRs, not a shared file
 
