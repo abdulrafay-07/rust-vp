@@ -32,19 +32,19 @@ pub fn show(ui: &mut egui::Ui, playlist: &Playlist) -> Vec<Action> {
             let row_size = egui::vec2(ui.available_width(), 24.0);
             ui.allocate_ui_with_layout(row_size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("X").clicked() {
-                    actions.push(Action::RemoveAt(i));
+                    actions.push(Action::RemoveAt { index: i, path: path.clone() });
                 }
                 if ui.add_enabled(i < last, egui::Button::new("Dn").small()).clicked() {
-                    actions.push(Action::MoveItem { from: i, to: i + 1 });
+                    actions.push(Action::MoveItem { from: i, to: i + 1, path: path.clone() });
                 }
                 if ui.add_enabled(i > 0, egui::Button::new("Up").small()).clicked() {
-                    actions.push(Action::MoveItem { from: i, to: i - 1 });
+                    actions.push(Action::MoveItem { from: i, to: i - 1, path: path.clone() });
                 }
                 let current = playlist.current_index() == Some(i);
                 let label = format!("{}. {}", i + 1, display_name(path));
                 let row = ui.add(egui::Button::selectable(current, label).truncate());
                 if row.on_hover_text(path.to_string_lossy()).clicked() {
-                    actions.push(Action::PlayIndex(i));
+                    actions.push(Action::PlayIndex { index: i, path: path.clone() });
                 }
             });
         }
