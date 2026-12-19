@@ -2,3 +2,5 @@
 libmpv-2.dll
 mpv.lib
 settings.json
+/installer-out
+/dist
