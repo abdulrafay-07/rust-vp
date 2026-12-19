@@ -10,6 +10,12 @@ pub enum Action {
     AddDialog,
     /// Replace the playlist with these files and play the first.
     OpenFiles(Vec<PathBuf>),
+    /// Files were dropped on the window. `shift`: Shift was held (add instead of replace).
+    Dropped { files: Vec<PathBuf>, shift: bool },
+    /// Answer to the "add or replace?" bar after a drop.
+    DropAdd,
+    DropReplace,
+    DropCancel,
     /// Append files to the playlist (plays the first one if nothing is playing).
     AddFiles(Vec<PathBuf>),
     /// Pick a subtitle file in the system dialog and show it.
