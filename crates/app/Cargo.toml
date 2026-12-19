@@ -2,6 +2,7 @@
 name = "rust-vp"
 version = "0.0.1"
 description = "A fast VLC-style video player for Windows (egui + libmpv)"
+publish = false
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
