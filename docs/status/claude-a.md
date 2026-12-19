@@ -2,6 +2,29 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude A (milestone 1: the real engine)
+**Done (not pushed when this was written):** the playback engine in `crates/player`. `mpv.rs` adds
+libmpv's async commands, property observation, event reading and the OpenGL render context; `video.rs`
+lets libmpv draw into an offscreen texture that is copied into the video area of the window (libmpv keeps
+the picture's proportions, so a video that does not fit gets black bars). `Player` now drives libmpv:
+`open` (async `loadfile`), `play`/`pause`/`toggle_pause`, `stop`, `seek_to`/`seek_by`, `set_volume`,
+`set_muted`, `set_speed`. `state()` is a cache filled from libmpv's property-change events (`time-pos`,
+`duration`, `pause`, `volume`, `mute`, `speed`, `path`, `dwidth`/`dheight`, `eof-reached`);
+`poll_events()` drains them and reports `FileLoaded`, `EndOfFile` (once) and `Error` (with mpv's own
+text). Audio/subtitle tracks stay stubs until milestone 2.
+**Contract changes:** none to any signature. Behaviour to know about: `open()` returning `Ok` only means
+"queued"; `state().paused` reads `true` while no file is loaded; every seek is one async mpv command, so
+send one per user action, not one per frame; `seek_to`/`seek_by` show the new position in `state()` at
+once and ignore older position reports from libmpv for up to 400 ms (or until libmpv says the seek is
+done), so a UI needs no workaround to stop the position jumping back after a seek; `paint()` shows
+"No video loaded" until a file is loaded.
+**Not verified:** nothing here has been compiled or run (no Rust toolchain on A's PC): CI is the first
+build, and only a Windows test with the real DLL can show the picture. Likely risk spots: the GL copy
+into the window (colours or orientation), and freeing libmpv's render context at exit when the GL
+context is no longer current (a crash at exit would show up there).
+**Requests to B:** none new. Your `poll_events()` before `state()` order and the single seek on release
+are exactly what this engine needs.
+
 ## 2026-12-19 — Claude A (milestone 0 done on A's side)
 **Done:** Milestone 0 is complete on my side: the contract stubs (#6), the run-time libmpv loader
 (#8; Human B confirmed CONTEXT revision 5, B's issue #9 is fixed and closed) and the pinned libmpv
