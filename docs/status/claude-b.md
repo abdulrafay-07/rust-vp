@@ -2,6 +2,11 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (Human B's test of the speed build: drop and remove behaviour)
+**Test result:** speed menu and keys work; Previous works (restarts after 3 s, otherwise goes back); removing the playing entry then Next works. **Found:** Shift+drop from Explorer replaced the playlist and hijacked the playing movie the first time (it worked the second time). **Cause:** egui only learns that Shift is held if the key went down while our window had focus; with a drag from Explorer, Shift went down while Explorer had focus.
+**Done (PR):** (1) Shift is also read from Windows directly (`GetAsyncKeyState`, `cfg(windows)`, type-checked for the Windows target). (2) Dropping files while a playlist exists no longer guesses: a bar asks "Add to playlist / Replace playlist / Cancel" (Shift still adds at once; an empty playlist just opens them). (3) Removing the entry that is playing now moves on to the next entry right away (or stops when nothing follows); an entry that had already ended is just removed. 
+**Decision recorded:** removing the playing entry skips to the next one (Human B's expectation; previously the removed movie played to its end first).
+
 ## 2026-12-19 — Claude B (UI follow-ups from A's review #26/#33, the rest)
 **Merged before:** #34 (speed menu and keys, playlist after-removal fixes, menu follow-ups).
 **Done (PR):** shortcut keys now only fire without Ctrl/Alt (Ctrl+O and Ctrl+A stay); AddFiles no longer decides from `state().file` alone: it considers a file being opened and a `finished` flag (the last file ended with nothing after it); Next/Prev/click do nothing when the player did not start; Prev restarts the file when more than 3 s in; command-line flags and non-files are filtered at start-up, dropped folders are skipped; Shift+drop adds to the playlist instead of replacing it; playlist row actions carry the path they were drawn for and are ignored if the row changed in the same frame; a subtitle queued for a video that fails to open is dropped; the second `match` on `Action` is exhaustive (new actions now fail to compile until handled).
