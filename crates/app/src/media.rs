@@ -34,6 +34,33 @@ pub fn is_subtitle_file(path: &Path) -> bool {
     has_extension(path, SUBTITLE_EXTENSIONS)
 }
 
+/// The subtitle file that belongs to `video`: same folder, same name apart from the extension
+/// (`movie.mkv` + `movie.srt`), or with a language tag in between (`movie.en.srt`). Capitalisation is
+/// ignored. An exact name wins over a tagged one; then `.srt` and friends before `.sub`/`.idx`.
+pub fn find_subtitle(video: &Path) -> Option<PathBuf> {
+    let stem = video.file_stem()?.to_string_lossy().to_lowercase();
+    let folder = video.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut best: Option<((bool, usize, String), PathBuf)> = None;
+    for entry in std::fs::read_dir(folder).ok()?.flatten() {
+        let path = entry.path();
+        if !is_subtitle_file(&path) || !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let Some(candidate) = path.file_stem().map(|s| s.to_string_lossy().to_lowercase()) else { continue };
+        let exact = candidate == stem;
+        if !exact && !candidate.strip_prefix(&stem).is_some_and(|rest| rest.starts_with('.')) {
+            continue;
+        }
+        let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let rank = SUBTITLE_EXTENSIONS.iter().position(|e| *e == extension).unwrap_or(usize::MAX);
+        let key = (!exact, rank, candidate);
+        if best.as_ref().is_none_or(|(k, _)| key < *k) {
+            best = Some((key, path));
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
 /// Orders names the way people expect: `Episode 2` before `Episode 10`, ignoring capitalisation.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
@@ -189,5 +216,16 @@ mod tests {
         assert_eq!(scan_folders(std::slice::from_ref(&many)).len(), MAX_FILES);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&many);
+    }
+
+    #[test]
+    fn it_finds_the_subtitle_that_belongs_to_a_video() {
+        let dir = temp("subs");
+        make(&dir, &["a.mkv", "a.srt", "a.en.srt", "b.mkv", "b.EN.ASS", "c.mkv", "other.srt", "ab.srt"]);
+        let name = |v: &str| find_subtitle(&dir.join(v)).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        assert_eq!(name("a.mkv").as_deref(), Some("a.srt"), "exact name wins over a language-tagged one");
+        assert_eq!(name("b.mkv").as_deref(), Some("b.EN.ASS"), "language tag and capitalisation are fine");
+        assert_eq!(name("c.mkv"), None, "other videos' subtitles are not taken");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

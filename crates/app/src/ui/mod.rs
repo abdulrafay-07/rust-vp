@@ -657,7 +657,9 @@ impl eframe::App for App {
             if let Ok(player) = &mut self.player {
                 self.loaded_file = player.state().file.map(|f| f.to_string_lossy().into_owned());
                 // Carry on where the file was left off last time, if this is that file.
-                if let Some(path) = self.pending_subtitle.take()
+                // A subtitle given with the drop wins; otherwise one next to the video, named like it.
+                let beside = self.loaded_file.as_deref().and_then(|f| media::find_subtitle(Path::new(f)));
+                if let Some(path) = self.pending_subtitle.take().or(beside)
                     && let Err(error) = player.add_subtitle_file(&path)
                 {
                     self.notice = Some(error.to_string());
