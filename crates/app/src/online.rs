@@ -21,6 +21,7 @@ pub fn api_key() -> Option<&'static str> {
 }
 
 const SEARCH_URL: &str = "https://api.subdl.com/api/v2/files/search";
+const SUBTITLES_URL: &str = "https://api.subdl.com/api/v2/subtitles/search";
 const DOWNLOAD_HOST: &str = "https://dl.subdl.com";
 const USER_AGENT: &str = concat!("rust-vp/", env!("CARGO_PKG_VERSION"));
 const MAX_HITS: usize = 20;
@@ -108,15 +109,35 @@ fn short(text: &str) -> String {
 }
 
 /// Searches for subtitles for a video, by its file name, in one language (a SubDL code such as `EN`).
+/// If SubDL cannot match the file name, it is searched again by the title (and year, season and
+/// episode) found in the name.
 pub fn search(key: &str, file_name: &str, language: &str) -> Result<Vec<Hit>, String> {
-    let mut reply = agent()
-        .get(SEARCH_URL)
-        .header("Authorization", &format!("Bearer {key}"))
-        .query("filename", file_name)
-        .query("languages", language)
-        .query("subs_per_page", "30")
-        .call()
-        .map_err(|e| explain(&e))?;
+    let language = language.to_lowercase();
+    let hits = get_hits(key, SEARCH_URL, &[("filename", file_name), ("languages", &language), ("subs_per_page", "30")])?;
+    if !hits.is_empty() {
+        return Ok(hits);
+    }
+    let Some(guess) = guess_title(file_name) else { return Ok(hits) };
+    let year = guess.year.map(|y| y.to_string());
+    let season = guess.episode.map(|(season, _)| season.to_string());
+    let episode = guess.episode.map(|(_, episode)| episode.to_string());
+    let mut query: Vec<(&str, &str)> = vec![("film_name", &guess.title), ("languages", &language), ("subs_per_page", "30")];
+    if let Some(year) = &year {
+        query.push(("year", year));
+    }
+    if let (Some(season), Some(episode)) = (&season, &episode) {
+        query.extend([("type", "tv"), ("season", season), ("episode", episode)]);
+    }
+    get_hits(key, SUBTITLES_URL, &query)
+}
+
+/// One request to SubDL with the app's key; the reply is read into hits.
+fn get_hits(key: &str, url: &str, query: &[(&str, &str)]) -> Result<Vec<Hit>, String> {
+    let mut request = agent().get(url).header("Authorization", &format!("Bearer {key}"));
+    for (name, value) in query {
+        request = request.query(name, value);
+    }
+    let mut reply = request.call().map_err(|e| explain(&e))?;
     if reply.status().is_redirection() {
         return Err("SubDL answered in an unexpected way.".to_owned());
     }
@@ -127,6 +148,62 @@ pub fn search(key: &str, file_name: &str, language: &str) -> Result<Vec<Hit>, St
         .read_to_string()
         .map_err(|_| "SubDL sent an answer that could not be read.".to_owned())?;
     parse_hits(&body)
+}
+
+/// What a video's file name says about it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TitleGuess {
+    pub title: String,
+    pub year: Option<u32>,
+    /// Season and episode, for a series (`S02E05`).
+    pub episode: Option<(u32, u32)>,
+}
+
+/// Words that start the technical part of a release name (`1080p`, `BluRay`, `x265`...).
+const JUNK: &[&str] = &[
+    "480p", "576p", "720p", "1080p", "1080i", "2160p", "4k", "uhd", "bluray", "bdrip", "brrip", "webrip", "web-dl",
+    "webdl", "web", "hdtv", "dvdrip", "hdrip", "remux", "x264", "x265", "h264", "h265", "hevc", "xvid", "10bit", "hdr",
+    "hdr10", "dv", "aac", "ac3", "dts", "atmos", "proper", "repack", "extended", "unrated", "remastered",
+];
+
+/// Finds the title (and year, season and episode) in a file name such as
+/// `The Godfather - Part II (1974) (2160p BluRay x265 10bit HDR Tigole).mkv` or
+/// `Show.Name.S02E05.1080p.WEB.mkv`. `None` if nothing usable is left.
+pub fn guess_title(file_name: &str) -> Option<TitleGuess> {
+    let stem = Path::new(file_name).file_stem()?.to_string_lossy().into_owned();
+    let cleaned: String = stem.chars().map(|c| if "._()[]{}".contains(c) { ' ' } else { c }).collect();
+    let mut title_words: Vec<&str> = Vec::new();
+    let (mut year, mut episode) = (None, None);
+    for (index, word) in cleaned.split_whitespace().enumerate() {
+        let lower = word.to_lowercase();
+        if let Some(found) = season_episode(&lower) {
+            episode = Some(found);
+            break;
+        }
+        // A year counts only after the first word (a film can be called "2001 A Space Odyssey").
+        if index > 0
+            && lower.len() == 4
+            && let Ok(number) = lower.parse::<u32>()
+            && (1900..=2100).contains(&number)
+        {
+            year = Some(number);
+            break;
+        }
+        if index > 0 && JUNK.contains(&lower.as_str()) {
+            break;
+        }
+        title_words.push(word);
+    }
+    let title = title_words.join(" ").trim_matches(|c: char| c == '-' || c.is_whitespace()).to_owned();
+    (!title.is_empty()).then_some(TitleGuess { title, year, episode })
+}
+
+/// `s02e05` -> (2, 5).
+fn season_episode(lower: &str) -> Option<(u32, u32)> {
+    let rest = lower.strip_prefix('s')?;
+    let (season, episode) = rest.split_once('e')?;
+    let digits = |t: &str| !t.is_empty() && t.len() <= 3 && t.chars().all(|c| c.is_ascii_digit());
+    (digits(season) && digits(episode)).then(|| (season.parse().unwrap_or(0), episode.parse().unwrap_or(0)))
 }
 
 /// Reads a search reply. Lenient: an entry without a usable link is skipped, the rest stay.
@@ -312,6 +389,21 @@ mod tests {
         assert!(!is_subdl_address("https://dl.subdl.com:8443/x"), "no ports");
         assert!(!is_subdl_address("//evil.example/x"));
         assert!(!is_subdl_address(""));
+    }
+
+    #[test]
+    fn it_finds_the_title_in_release_names() {
+        let guess = |name: &str| guess_title(name).map(|g| (g.title, g.year, g.episode));
+        assert_eq!(
+            guess("The Godfather - Part II (1974) (2160p BluRay x265 10bit HDR Tigole).mkv"),
+            Some(("The Godfather - Part II".to_owned(), Some(1974), None))
+        );
+        assert_eq!(guess("Show.Name.S02E05.1080p.WEB.mkv"), Some(("Show Name".to_owned(), None, Some((2, 5)))));
+        assert_eq!(guess("Movie.2020.720p.mkv"), Some(("Movie".to_owned(), Some(2020), None)));
+        assert_eq!(guess("2001 A Space Odyssey (1968).mp4"), Some(("2001 A Space Odyssey".to_owned(), Some(1968), None)));
+        assert_eq!(guess("my holiday video.mp4"), Some(("my holiday video".to_owned(), None, None)));
+        assert_eq!(guess("1080p.mkv"), Some(("1080p".to_owned(), None, None)), "a name that is only junk still gives something");
+        assert_eq!(guess(""), None);
     }
 
     #[test]

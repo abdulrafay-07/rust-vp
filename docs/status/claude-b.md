@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (online subtitles: title search as a fallback)
+**Reported by Human B (screenshot):** the connection now works (Windows certificates fix); for `The Godfather - Part II (1974) (2160p BluRay x265 10bit HDR Tigole).mkv` the window said "No subtitles found for this file name in that language." **Done (PR):** if the file-name search returns nothing, the app searches again with `GET /api/v2/subtitles/search` by title (`film_name`), plus `year`, and for series `type=tv`, `season`, `episode`, found in the name by `guess_title` (cuts at the year, `S02E05` or technical words like `1080p`/`BluRay`/`x265`; "2001 A Space Odyssey" keeps its 2001). Language codes are now sent in lower case as in the v2 examples. 1 test for the name reader. **Not verified against the real server** (no key here): whether SubDL accepts these parameters (the `year` one is from the v1 docs) and returns hits in the same shape; Human B's next test shows it.
+
 ## 2026-12-19 — Claude B (online subtitles: cause found)
 **Cause (from the reason text Human B sent):** `native-tls: unable to find any user-specified roots in the final cert chain`. ureq's default is its own bundled certificate list (`RootCerts::WebPki`), which Windows' SChannel cannot use. **Fix (PR):** `RootCerts::PlatformVerifier`, i.e. the certificates Windows already trusts (for native-tls that means the roots native-tls loads by default). The probe program against the real server (Linux, openssl) behaves as before (normal 401 answer for a dummy key); **the Windows fix itself is untested until Human B runs the new build.** Side effect: the `webpki-root-certs` exception in `deny.toml` is probably no longer needed once the crate is not used; left in place.
 
