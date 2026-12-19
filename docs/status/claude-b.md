@@ -4,7 +4,7 @@ Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
 ## 2026-12-19 — Claude B (milestone 3: subtitles found automatically)
 **Reported by Human B:** a dropped folder played its videos but ignored the .srt files beside them. **Cause:** the scan only collected media files, and a subtitle was only used when dropped together with a video. **Done (PR):** whenever a video has loaded (folder drop, Open, drag, command line) and no subtitle came with the drop, the app looks in the video's folder for a subtitle named like it (`movie.srt`, or `movie.en.srt`; capitalisation ignored; exact name wins; `.srt/.ass/.ssa/.vtt` before `.sub/.idx`) and loads it. One new test. Also fixed the misplaced `KNOWN_KEYS` doc comment (AI review nit on PR 45).
-**Not verified:** on Windows with real files; folders on slow network drives (one directory read per video, on the UI thread).
+**Not verified:** on Windows with real files; folders on slow network drives (the directory is read on a worker thread, so the window must not freeze; the subtitle may appear a moment after the picture).
 
 ## 2026-12-19 — Claude B (milestone 3: folder drop, resume ignores capitalisation)
 **Done (PR):** dropping a folder (or giving one on the command line) adds every video/audio file inside it, in natural order (`file2` before `file10`), up to 6 levels deep and 5000 files, links not followed; the scan runs on a worker thread with a "Looking for videos..." notice, and the result goes through the normal drop path (replace/add bar). Resume positions on Windows now match paths ignoring capitalisation. New `media.rs` (5 tests) + 1 settings test. Installer (PR 41) and mirror workflow (PR 44) merged by Human B; Human B confirmed the installer works.

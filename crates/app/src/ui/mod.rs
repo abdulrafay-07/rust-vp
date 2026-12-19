@@ -65,6 +65,8 @@ const PREVIOUS_RESTARTS_AFTER: f64 = 3.0;
 /// Percent per volume key press.
 const VOLUME_STEP: f64 = 5.0;
 
+type SubtitleLookup = (Receiver<Option<PathBuf>>, String);
+
 type FolderScan = (Receiver<Vec<PathBuf>>, Vec<PathBuf>, Option<PathBuf>, bool);
 
 pub struct App {
@@ -102,6 +104,8 @@ pub struct App {
     pending_drop: Option<(Vec<PathBuf>, Option<PathBuf>)>,
     /// A folder scan running on a worker thread: result, files dropped with it, subtitle, shift.
     scan: Option<FolderScan>,
+    /// Looking for a subtitle beside the video that just loaded (worker thread), and for which file.
+    subtitle_lookup: Option<SubtitleLookup>,
     /// Fullscreen: when the mouse last moved (the controls and the cursor hide after a pause).
     last_pointer_move: Instant,
     last_pointer_pos: Option<egui::Pos2>,
@@ -171,6 +175,7 @@ impl App {
             window_changed_at: None,
             pending_drop: None,
             scan: None,
+            subtitle_lookup: None,
             settings,
         };
         app.playlist.set_shuffle(app.settings.shuffle);
@@ -656,18 +661,44 @@ impl eframe::App for App {
             self.audio_auto = true;
             if let Ok(player) = &mut self.player {
                 self.loaded_file = player.state().file.map(|f| f.to_string_lossy().into_owned());
-                // Carry on where the file was left off last time, if this is that file.
-                // A subtitle given with the drop wins; otherwise one next to the video, named like it.
-                let beside = self.loaded_file.as_deref().and_then(|f| media::find_subtitle(Path::new(f)));
-                if let Some(path) = self.pending_subtitle.take().or(beside)
-                    && let Err(error) = player.add_subtitle_file(&path)
-                {
-                    self.notice = Some(error.to_string());
+                // A subtitle given with the drop wins; otherwise look for one next to the video,
+                // named like it. The folder is read on a worker thread (it may be a slow drive).
+                if let Some(path) = self.pending_subtitle.take() {
+                    self.subtitle_lookup = None;
+                    if let Err(error) = player.add_subtitle_file(&path) {
+                        self.notice = Some(error.to_string());
+                    }
+                } else if let Some(file) = self.loaded_file.clone() {
+                    let (tx, rx) = mpsc::channel();
+                    let (ctx2, video) = (ctx.clone(), PathBuf::from(&file));
+                    std::thread::spawn(move || {
+                        let _ = tx.send(media::find_subtitle(&video));
+                        ctx2.request_repaint();
+                    });
+                    self.subtitle_lookup = Some((rx, file));
                 }
+                // Carry on where the file was left off last time, if this is that file.
                 let loaded = self.loaded_file.as_deref();
                 if let Some((_, seconds)) = self.pending_resume.take_if(|(name, _)| loaded == Some(name.as_str())) {
                     player.seek_to(seconds);
                     self.resume_guard = Some(seconds);
+                }
+            }
+        }
+        // The subtitle lookup finished: attach it, if that video is still the one playing.
+        if let Some((rx, file)) = &self.subtitle_lookup {
+            let found = match rx.try_recv() {
+                Ok(found) => Some(found),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(None),
+            };
+            if let Some(found) = found {
+                let current = self.loaded_file.as_deref() == Some(file.as_str());
+                self.subtitle_lookup = None;
+                if let (true, Some(path), Ok(player)) = (current, found, &mut self.player)
+                    && let Err(error) = player.add_subtitle_file(&path)
+                {
+                    self.notice = Some(error.to_string());
                 }
             }
         }
