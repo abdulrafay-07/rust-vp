@@ -117,6 +117,8 @@ pub struct App {
     scan: Option<FolderScan>,
     /// Looking for a subtitle beside the video that just loaded (worker thread), and for which file.
     subtitle_lookup: Option<SubtitleLookup>,
+    /// The seek-bar preview picture as an egui texture, and the moment it shows.
+    preview_texture: Option<(f64, egui::TextureHandle)>,
     online: Online,
     /// Fullscreen: when the mouse last moved (the controls and the cursor hide after a pause).
     last_pointer_move: Instant,
@@ -188,6 +190,7 @@ impl App {
             pending_drop: None,
             scan: None,
             subtitle_lookup: None,
+            preview_texture: None,
             online: Online::Closed,
             settings,
         };
@@ -295,6 +298,47 @@ impl App {
             ctx.request_repaint();
         });
         self.dialog = Some(rx);
+    }
+
+    /// While the pointer is on the seek bar: asks the player for a picture of that moment and shows
+    /// it above the bar with the time (the time alone until the first picture is ready).
+    fn seek_preview(&mut self, ctx: &egui::Context) {
+        let Some(hover) = self.controls.hover.take() else { return };
+        let mut size = None;
+        if let Ok(player) = &mut self.player {
+            player.request_thumbnail(hover.seconds);
+            if let Some(picture) = player.thumbnail() {
+                size = Some(egui::vec2(picture.width as f32, picture.height as f32));
+                // Uploaded only when the picture changed.
+                if self.preview_texture.as_ref().map(|(time, _)| *time) != Some(picture.time) {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [picture.width as usize, picture.height as usize],
+                        &picture.rgba,
+                    );
+                    let texture = ctx.load_texture("seek_preview", image, egui::TextureOptions::LINEAR);
+                    self.preview_texture = Some((picture.time, texture));
+                }
+            }
+        }
+        let width = size.map_or(70.0, |s| s.x) + 16.0;
+        let screen = ctx.content_rect();
+        let x = hover.x.clamp(screen.left() + width / 2.0, (screen.right() - width / 2.0).max(screen.left() + width / 2.0));
+        let texture = size.and_then(|s| self.preview_texture.as_ref().map(|(_, t)| (t, s)));
+        egui::Area::new(egui::Id::NULL.with("seek_preview"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(egui::pos2(x, hover.bar_top - 6.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        if let Some((texture, size)) = texture {
+                            ui.add(egui::Image::new(egui::load::SizedTexture::new(texture.id(), size)));
+                        }
+                        ui.label(controls::format_time(hover.seconds));
+                    });
+                });
+            });
     }
 
     /// Looks for subtitles for `video` on a worker thread (only ever after the user asked).
@@ -1091,6 +1135,7 @@ impl eframe::App for App {
             }
         });
 
+        self.seek_preview(&ctx);
         for action in pending {
             self.apply(&ctx, action);
         }
