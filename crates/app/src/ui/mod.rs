@@ -364,7 +364,9 @@ impl App {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = online::download(&url).and_then(|(extension, data)| {
+            // For a series episode: the season and episode, to take the right file out of a season pack.
+            let want = video.file_name().and_then(|n| online::guess_title(&n.to_string_lossy())).and_then(|g| g.episode);
+            let result = online::download(&url, want).and_then(|(extension, data)| {
                 let path = online::output_path(&video, &language, &extension);
                 std::fs::write(&path, data)
                     .map(|()| path)
