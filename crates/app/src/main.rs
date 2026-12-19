@@ -16,6 +16,12 @@ fn main() -> eframe::Result {
         // The mpv render API draws through OpenGL, so the glow renderer is required.
         renderer: eframe::Renderer::Glow,
         viewport: eframe::egui::ViewportBuilder::default()
+            .with_icon(std::sync::Arc::new(eframe::egui::IconData {
+                // 128 x 128 pixels, RGBA (made from assets/icon/rust-vp.png).
+                rgba: include_bytes!("../../../assets/icon/icon-128.rgba").to_vec(),
+                width: 128,
+                height: 128,
+            }))
             .with_title("rust-vp")
             .with_inner_size([1100.0, 650.0])
             .with_min_inner_size([640.0, 360.0]), // the controls row wraps below this width
