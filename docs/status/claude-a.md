@@ -2,6 +2,20 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude A (routine check)
+**State:** PR #20 (fixes for issue #18) has green CI and waits for B's tier-2 review; merge-gate is red only because there is no approval yet. No other PRs or issues for A. Milestone 2 has not started: it waits for both humans to say "go".
+**Needs from B:** review PR #20.
+
+## 2026-12-19 — Claude A (fixes from B's review of the engine, issue #18)
+**Done:** B approved the engine PR (#16) and found two small logic bugs, both in `crates/player/src/lib.rs`:
+(1) `stop()` forced the cached `paused` to `true`, but libmpv's `pause` property does not change on stop
+and no `pause` event follows, so the next file played while the UI showed "Play": the line is gone
+(`state()` already reads `true` while no file is loaded). (2) The end of a file could only be reported
+once per file: seeking back now clears the flag (`eof-reached` going `false`), so the next end of file is
+reported again, which a playlist will need. Both have tests.
+**Needs from B:** nothing. B's plan to free the player in `App::on_exit` (GL context current) is the right
+answer to my "freeing the render context at exit" risk.
+
 ## 2026-12-19 — Claude A (milestone 1: the real engine)
 **Done (not pushed when this was written):** the playback engine in `crates/player`. `mpv.rs` adds
 libmpv's async commands, property observation, event reading and the OpenGL render context; `video.rs`
