@@ -1,3 +1,4 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // no console window in release builds
 //! rust-vp app shell (Claude B). Window + controls bar. Video comes from `rust-vp-player` (Claude A).
 mod ui;
 
