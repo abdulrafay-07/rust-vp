@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::playlist::Repeat;
 
@@ -17,10 +18,14 @@ use crate::playlist::Repeat;
 pub const MAX_RECENT: usize = 10;
 /// How many files remember where they were left off.
 pub const MAX_RESUME: usize = 100;
-/// Before this many seconds a file is not worth resuming.
-const RESUME_MIN: f64 = 10.0;
-/// Within this many seconds of the end a file counts as finished.
-const RESUME_END_MARGIN: f64 = 10.0;
+/// Resume positions closer than this to the start or the end of a file are not kept: 5 % of the
+/// file, but at least 1 s and at most 10 s (so short clips work too).
+fn edge_margin(duration: f64) -> f64 {
+    (duration * 0.05).clamp(1.0, 10.0)
+}
+
+/// The keys this version knows. Anything else in the file (written by a newer version) is kept.
+const KNOWN_KEYS: &[&str] = &["volume", "muted", "shuffle", "repeat", "recent", "resume"];
 
 /// Where one file was left off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -29,8 +34,7 @@ pub struct ResumeEntry {
     pub seconds: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub volume: f64,
     pub muted: bool,
@@ -40,20 +44,83 @@ pub struct Settings {
     pub recent: Vec<String>,
     /// Most recently updated first.
     pub resume: Vec<ResumeEntry>,
+    /// Keys from a newer version of the app, written back unchanged.
+    extra: Map<String, Value>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { volume: 100.0, muted: false, shuffle: false, repeat: Repeat::Off, recent: Vec::new(), resume: Vec::new() }
+        Self {
+            volume: 100.0,
+            muted: false,
+            shuffle: false,
+            repeat: Repeat::Off,
+            recent: Vec::new(),
+            resume: Vec::new(),
+            extra: Map::new(),
+        }
     }
 }
 
 impl Settings {
+    /// Reads settings from parsed JSON, field by field: one wrong-typed field or one bad entry
+    /// costs only itself, never the rest. `None` if the JSON is not an object at all.
+    fn from_json(value: &Value) -> Option<Self> {
+        let object = value.as_object()?;
+        let defaults = Self::default();
+        let mut settings = Self {
+            volume: object.get("volume").and_then(Value::as_f64).unwrap_or(defaults.volume),
+            muted: object.get("muted").and_then(Value::as_bool).unwrap_or(defaults.muted),
+            shuffle: object.get("shuffle").and_then(Value::as_bool).unwrap_or(defaults.shuffle),
+            repeat: object
+                .get("repeat")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or(defaults.repeat),
+            recent: object
+                .get("recent")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default(),
+            resume: object
+                .get("resume")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect())
+                .unwrap_or_default(),
+            extra: object.iter().filter(|(k, _)| !KNOWN_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(),
+        };
+        settings.sanitize();
+        Some(settings)
+    }
+
+    fn to_json(&self) -> Value {
+        let mut object = self.extra.clone();
+        object.insert("volume".into(), self.volume.into());
+        object.insert("muted".into(), self.muted.into());
+        object.insert("shuffle".into(), self.shuffle.into());
+        object.insert("repeat".into(), serde_json::to_value(self.repeat).unwrap_or(Value::Null));
+        object.insert("recent".into(), self.recent.iter().cloned().map(Value::from).collect());
+        object.insert("resume".into(), serde_json::to_value(&self.resume).unwrap_or(Value::Null));
+        Value::Object(object)
+    }
+
     /// Puts a file at the top of the recent list.
     pub fn add_recent(&mut self, path: &str) {
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.to_owned());
         self.recent.truncate(MAX_RECENT);
+    }
+
+    /// Takes a file off the recent list (it could not be opened).
+    pub fn remove_recent(&mut self, path: &str) -> bool {
+        let before = self.recent.len();
+        self.recent.retain(|p| p != path);
+        self.recent.len() != before
+    }
+
+    /// Forgets the recent files and every resume position.
+    pub fn clear_history(&mut self) {
+        self.recent.clear();
+        self.resume.clear();
     }
 
     /// Where `path` was left off, if it was.
@@ -67,7 +134,8 @@ impl Settings {
         if !(duration.is_finite() && duration > 0.0 && position.is_finite()) {
             return false;
         }
-        if position < RESUME_MIN || position > duration - RESUME_END_MARGIN {
+        let margin = edge_margin(duration);
+        if position < margin || position > duration - margin {
             return self.forget_position(path);
         }
         if let Some(index) = self.resume.iter().position(|e| e.path == path) {
@@ -99,31 +167,85 @@ impl Settings {
 
 /// The settings file: `<config dir>/rust-vp/settings.json`.
 pub fn config_file() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    // An empty or relative value (a broken environment) would put the file somewhere random.
+    let usable = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    let base = usable("APPDATA")
+        .or_else(|| usable("XDG_CONFIG_HOME"))
+        .or_else(|| usable("HOME").map(|home| home.join(".config")))?;
     Some(base.join("rust-vp").join("settings.json"))
 }
 
-/// Reads the settings; anything wrong gives the defaults.
-pub fn load(path: &Path) -> Settings {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Settings::default();
-    };
-    let mut settings: Settings = serde_json::from_str(&text).unwrap_or_default();
-    settings.sanitize();
-    settings
+/// What reading the settings file gave.
+#[derive(Debug)]
+pub struct Loaded {
+    pub settings: Settings,
+    /// `false` when the file exists but could not be understood and could not be put aside: the
+    /// app must then not write settings this session, or it would destroy the user's file.
+    pub saving_allowed: bool,
+    /// Something to tell the user, if anything went wrong.
+    pub problem: Option<String>,
 }
 
-/// Writes the settings through a temporary file, so a crash cannot leave half a file behind.
+impl Loaded {
+    fn fresh() -> Self {
+        Self { settings: Settings::default(), saving_allowed: true, problem: None }
+    }
+
+    fn unreadable(why: String) -> Self {
+        Self {
+            settings: Settings::default(),
+            saving_allowed: false,
+            problem: Some(format!("Could not read the settings file ({why}). Settings will not be saved this time.")),
+        }
+    }
+}
+
+/// Reads the settings. A missing file is normal. A file that exists but is unreadable switches
+/// saving off; one that is damaged is renamed to `settings.json.bad` first, so the next save
+/// can never destroy it.
+pub fn load(path: &Path) -> Loaded {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Loaded::fresh(),
+        Err(e) => return Loaded::unreadable(e.to_string()),
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.trim_start_matches('\u{feff}').trim();
+    if text.is_empty() {
+        // Nothing in it to lose (an interrupted first write, for instance).
+        return Loaded::fresh();
+    }
+    let parsed = serde_json::from_str::<Value>(text).ok().and_then(|v| Settings::from_json(&v));
+    match parsed {
+        Some(settings) => Loaded { settings, saving_allowed: true, problem: None },
+        None => {
+            let kept = path.with_extension("json.bad");
+            match std::fs::rename(path, &kept) {
+                Ok(()) => Loaded {
+                    settings: Settings::default(),
+                    saving_allowed: true,
+                    problem: Some(format!("The settings file was damaged. It was kept as {} and defaults are used.", kept.display())),
+                },
+                Err(e) => Loaded::unreadable(format!("damaged, and could not be put aside: {e}")),
+            }
+        }
+    }
+}
+
+/// Writes the settings through a temporary file (flushed to disk before the rename), so a crash
+/// cannot leave half a file behind.
 pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
+    use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let text = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
+    let text = serde_json::to_string_pretty(&settings.to_json()).map_err(io::Error::other)?;
     let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, text)?;
+    {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
     std::fs::rename(&temp, path)
 }
 
@@ -174,7 +296,14 @@ mod tests {
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rust-vp-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create the temp dir");
         dir
+    }
+
+    fn write(dir: &Path, text: &[u8]) -> PathBuf {
+        let file = dir.join("settings.json");
+        std::fs::write(&file, text).expect("write the settings file");
+        file
     }
 
     #[test]
@@ -187,6 +316,18 @@ mod tests {
         assert_eq!(s.recent.len(), MAX_RECENT);
         assert_eq!(s.recent[0], "f10");
         assert_eq!(s.recent.iter().filter(|p| *p == "f10").count(), 1);
+        assert!(s.remove_recent("f10"));
+        assert!(!s.remove_recent("f10"));
+    }
+
+    #[test]
+    fn clearing_history_forgets_recent_files_and_positions_but_not_the_rest() {
+        let mut s = Settings { volume: 70.0, ..Settings::default() };
+        s.add_recent("a");
+        s.record_position("a", 100.0, 1000.0);
+        s.clear_history();
+        assert!(s.recent.is_empty() && s.resume.is_empty());
+        assert_eq!(s.volume, 70.0);
     }
 
     #[test]
@@ -208,6 +349,16 @@ mod tests {
         s.record_position("a.mkv", 600.0, 3600.0);
         assert!(s.record_position("a.mkv", 3595.0, 3600.0), "nearly finished: forget it");
         assert_eq!(s.resume_for("a.mkv"), None);
+    }
+
+    #[test]
+    fn short_clips_can_be_resumed_too() {
+        let mut s = Settings::default();
+        // 40 s clip: 5 % is 2 s, so 20 s in is worth remembering (a fixed 10 s rule would not
+        // matter here, but a 15 s clip would never have been resumable).
+        assert!(s.record_position("clip.mp4", 8.0, 15.0));
+        assert_eq!(s.resume_for("clip.mp4"), Some(8.0));
+        assert!(s.record_position("clip.mp4", 0.5, 15.0), "the first second is forgotten");
     }
 
     #[test]
@@ -236,31 +387,105 @@ mod tests {
         s.add_recent("C:\\Videos\\a b.mkv");
         s.record_position("C:\\Videos\\a b.mkv", 99.5, 1000.0);
         save(&file, &s).expect("save works");
-        assert_eq!(load(&file), s);
+        let loaded = load(&file);
+        assert_eq!(loaded.settings, s);
+        assert!(loaded.saving_allowed && loaded.problem.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_missing_or_damaged_file_gives_the_defaults() {
+    fn a_missing_file_is_normal() {
+        let dir = temp_dir("missing");
+        let loaded = load(&dir.join("nope.json"));
+        assert_eq!(loaded.settings, Settings::default());
+        assert!(loaded.saving_allowed && loaded.problem.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_file_is_put_aside_never_overwritten() {
         let dir = temp_dir("damaged");
-        std::fs::create_dir_all(&dir).expect("create the temp dir");
-        assert_eq!(load(&dir.join("nope.json")), Settings::default());
-        let bad = dir.join("bad.json");
-        std::fs::write(&bad, "{ this is not json").expect("write the bad file");
-        assert_eq!(load(&bad), Settings::default());
+        for (i, bad) in [&b"{ this is not json"[..], b"{\"volume\": 80, \"recent\": [", b"[1, 2, 3]", b"\xff\xfe\x00 not utf8"].iter().enumerate() {
+            let file = dir.join("settings.json");
+            std::fs::write(&file, bad).expect("write");
+            let loaded = load(&file);
+            assert_eq!(loaded.settings, Settings::default(), "case {i}");
+            assert!(loaded.saving_allowed, "case {i}: the file was moved away, so saving is safe");
+            assert!(loaded.problem.is_some(), "case {i}");
+            assert!(!file.exists(), "case {i}: the damaged file must be moved, not left to be overwritten");
+            assert_eq!(std::fs::read(dir.join("settings.json.bad")).expect("kept"), *bad, "case {i}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_hand_edited_file_with_silly_values_is_repaired() {
+    fn an_unreadable_file_switches_saving_off() {
+        let dir = temp_dir("unreadable");
+        // A directory where the file should be: reading it fails with something other than "not found".
+        std::fs::create_dir_all(dir.join("settings.json")).expect("make a directory in the way");
+        let loaded = load(&dir.join("settings.json"));
+        assert!(!loaded.saving_allowed);
+        assert!(loaded.problem.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_file_or_a_byte_order_mark_is_fine() {
+        let dir = temp_dir("bom");
+        let file = write(&dir, b"");
+        let loaded = load(&file);
+        assert!(loaded.saving_allowed && loaded.problem.is_none());
+        let file = write(&dir, b"\xef\xbb\xbf{\"volume\": 42.0}");
+        let loaded = load(&file);
+        assert_eq!(loaded.settings.volume, 42.0);
+        assert!(loaded.problem.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_wrong_field_or_entry_costs_only_itself() {
+        let dir = temp_dir("lenient");
+        let file = write(
+            &dir,
+            br#"{"volume": "loud", "repeat": "sideways", "muted": true,
+                 "recent": ["a.mkv", 7, "b.mkv"],
+                 "resume": [{"path": "a.mkv"}, {"path": "b.mkv", "seconds": 30.0}, "junk"]}"#,
+        );
+        let loaded = load(&file);
+        let s = loaded.settings;
+        assert_eq!(s.volume, 100.0, "the bad volume falls back");
+        assert_eq!(s.repeat, Repeat::Off);
+        assert!(s.muted, "the good field is kept");
+        assert_eq!(s.recent, vec!["a.mkv".to_owned(), "b.mkv".to_owned()]);
+        assert_eq!(s.resume, vec![ResumeEntry { path: "b.mkv".into(), seconds: 30.0 }]);
+        assert!(loaded.saving_allowed && loaded.problem.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keys_from_a_newer_version_survive_a_save() {
+        let dir = temp_dir("newer");
+        let file = write(&dir, br#"{"volume": 60.0, "theme": {"dark": true}, "speed": 1.5}"#);
+        let loaded = load(&file);
+        save(&file, &loaded.settings).expect("save works");
+        let text = std::fs::read_to_string(&file).expect("read back");
+        let json: Value = serde_json::from_str(&text).expect("valid json");
+        assert_eq!(json["theme"]["dark"], Value::Bool(true));
+        assert_eq!(json["speed"], Value::from(1.5));
+        assert_eq!(json["volume"], Value::from(60.0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn silly_values_are_repaired_and_oversize_lists_cut() {
         let dir = temp_dir("silly");
-        std::fs::create_dir_all(&dir).expect("create the temp dir");
-        let file = dir.join("settings.json");
-        std::fs::write(&file, r#"{"volume": 9000, "resume": [{"path": "a", "seconds": -5.0}], "future_key": 1}"#)
-            .expect("write the file");
-        let s = load(&file);
+        let many: Vec<String> = (0..50).map(|i| format!("\"f{i}\"")).collect();
+        let text = format!(r#"{{"volume": 9000, "resume": [{{"path": "a", "seconds": -5.0}}], "recent": [{}]}}"#, many.join(","));
+        let file = write(&dir, text.as_bytes());
+        let s = load(&file).settings;
         assert_eq!(s.volume, 150.0);
         assert!(s.resume.is_empty());
+        assert_eq!(s.recent.len(), MAX_RECENT);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -273,7 +498,7 @@ mod tests {
             saver.save(&Settings { volume, ..Settings::default() });
         }
         drop(saver);
-        assert_eq!(load(&file).volume, 30.0);
+        assert_eq!(load(&file).settings.volume, 30.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

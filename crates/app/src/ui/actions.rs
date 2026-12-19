@@ -18,6 +18,8 @@ pub enum Action {
     RemoveAt(usize),
     MoveItem { from: usize, to: usize },
     ClearPlaylist,
+    /// Forget the recent files and every resume position.
+    ClearHistory,
     ToggleShuffle,
     CycleRepeat,
     TogglePlaylistPanel,

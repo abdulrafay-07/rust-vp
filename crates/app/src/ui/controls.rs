@@ -79,6 +79,11 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
                         ui.close();
                     }
                 }
+                ui.separator();
+                if ui.button("Clear history").on_hover_text("Forget recent files and where each file was left off").clicked() {
+                    actions.push(Action::ClearHistory);
+                    ui.close();
+                }
             });
         });
         if ui.add_enabled(has_player && list.has_items, egui::Button::new("Prev")).clicked() {
