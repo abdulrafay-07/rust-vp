@@ -50,7 +50,7 @@ impl Rng {
     }
 
     /// Fisher-Yates.
-    fn shuffle(&mut self, values: &mut [usize]) {
+    fn shuffle<T>(&mut self, values: &mut [T]) {
         for i in (1..values.len()).rev() {
             let j = (self.next() % (i as u64 + 1)) as usize;
             values.swap(i, j);
@@ -58,12 +58,21 @@ impl Rng {
     }
 }
 
+/// Entries are tracked by an id that never changes, so adding, removing and moving entries cannot
+/// confuse the play order (which is a list of ids).
 pub struct Playlist {
     items: Vec<PathBuf>,
-    /// The order items are played in: `0..n` normally, a permutation while shuffling.
-    order: Vec<usize>,
-    /// Position of the current item within `order`.
+    /// `ids[i]` identifies `items[i]`.
+    ids: Vec<u64>,
+    next_id: u64,
+    /// The order entries are played in, by id: list order normally, a permutation while shuffling.
+    /// While shuffling, everything up to the current position has been played and stays put;
+    /// only the part after it is ever reshuffled.
+    order: Vec<u64>,
+    /// Position of the current entry within `order`.
     pos: Option<usize>,
+    /// The current entry was removed: where in `order` the entry that followed it now sits.
+    after_removed: Option<usize>,
     shuffle: bool,
     repeat: Repeat,
     rng: Rng,
@@ -71,7 +80,17 @@ pub struct Playlist {
 
 impl Playlist {
     pub fn new(seed: u64) -> Self {
-        Self { items: Vec::new(), order: Vec::new(), pos: None, shuffle: false, repeat: Repeat::Off, rng: Rng::new(seed) }
+        Self {
+            items: Vec::new(),
+            ids: Vec::new(),
+            next_id: 0,
+            order: Vec::new(),
+            pos: None,
+            after_removed: None,
+            shuffle: false,
+            repeat: Repeat::Off,
+            rng: Rng::new(seed),
+        }
     }
 
     pub fn items(&self) -> &[PathBuf] {
@@ -90,147 +109,209 @@ impl Playlist {
         self.repeat
     }
 
-    /// Index (into `items`) of the current item.
-    pub fn current_index(&self) -> Option<usize> {
+    fn current_id(&self) -> Option<u64> {
         self.pos.and_then(|p| self.order.get(p).copied())
+    }
+
+    fn index_of(&self, id: u64) -> Option<usize> {
+        self.ids.iter().position(|&x| x == id)
+    }
+
+    /// Index (into `items`) of the current entry.
+    pub fn current_index(&self) -> Option<usize> {
+        self.current_id().and_then(|id| self.index_of(id))
     }
 
     pub fn current(&self) -> Option<&Path> {
         self.current_index().and_then(|i| self.items.get(i)).map(PathBuf::as_path)
     }
 
-    /// Rebuilds `order` after the list changed, keeping `current` (an index into `items`).
-    fn rebuild(&mut self, current: Option<usize>) {
-        let n = self.items.len();
-        if self.shuffle {
-            let mut rest: Vec<usize> = (0..n).filter(|&i| Some(i) != current).collect();
-            self.rng.shuffle(&mut rest);
-            self.order = current.into_iter().chain(rest).collect();
-            self.pos = current.map(|_| 0);
-        } else {
-            self.order = (0..n).collect();
-            self.pos = current;
-        }
+    fn new_ids(&mut self, count: usize) -> Vec<u64> {
+        let first = self.next_id;
+        self.next_id += count as u64;
+        (first..self.next_id).collect()
+    }
+
+    /// Plays in list order, keeping `current`.
+    fn order_by_list(&mut self, current: Option<u64>) {
+        self.order = self.ids.clone();
+        self.pos = current.and_then(|id| self.order.iter().position(|&x| x == id));
+    }
+
+    /// A completely new random order. `first` (if given) is played first.
+    fn order_shuffled(&mut self, first: Option<u64>) {
+        let mut rest: Vec<u64> = self.ids.iter().copied().filter(|&id| Some(id) != first).collect();
+        self.rng.shuffle(&mut rest);
+        self.order = first.into_iter().chain(rest).collect();
+        self.pos = first.map(|_| 0);
     }
 
     /// Appends files. Returns the index of the first one added.
     pub fn add(&mut self, paths: impl IntoIterator<Item = PathBuf>) -> Option<usize> {
         let first = self.items.len();
+        let paths: Vec<PathBuf> = paths.into_iter().collect();
+        let fresh = self.new_ids(paths.len());
+        let current = self.current_id();
         self.items.extend(paths);
-        let current = self.current_index();
-        self.rebuild(current);
+        self.ids.extend(&fresh);
+        if self.shuffle {
+            // Already played entries stay played: the new ones are mixed into what is still to come.
+            let tail_start = self.pos.map_or(0, |p| p + 1);
+            self.order.extend(&fresh);
+            self.rng.shuffle(&mut self.order[tail_start..]);
+        } else {
+            self.order_by_list(current);
+        }
         (self.items.len() > first).then_some(first)
     }
 
     /// Replaces the whole list. The first item becomes current.
     pub fn replace(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         self.items = paths.into_iter().collect();
-        let current = (!self.items.is_empty()).then_some(0);
-        self.rebuild(current);
+        self.ids = self.new_ids(self.items.len());
+        self.after_removed = None;
+        let first = self.ids.first().copied();
+        if self.shuffle {
+            self.order_shuffled(first);
+        } else {
+            self.order_by_list(first);
+        }
     }
 
     pub fn clear(&mut self) {
         self.items.clear();
-        self.rebuild(None);
+        self.ids.clear();
+        self.order.clear();
+        self.pos = None;
+        self.after_removed = None;
     }
 
-    /// Removes an item. If it was the current one, nothing is current afterwards (what is playing
-    /// keeps playing; "next" then starts from the top of the order).
+    /// Removes an entry. If it was the current one, nothing is current afterwards (what is playing
+    /// keeps playing), but "next" and the end of the file go on with the entry that followed it.
     pub fn remove(&mut self, index: usize) {
         if index >= self.items.len() {
             return;
         }
-        let current = match self.current_index() {
-            Some(c) if c == index => None,
-            Some(c) if c > index => Some(c - 1),
-            other => other,
-        };
+        let id = self.ids.remove(index);
         self.items.remove(index);
-        self.rebuild(current);
+        let Some(slot) = self.order.iter().position(|&x| x == id) else { return };
+        self.order.remove(slot);
+        match self.pos {
+            Some(current) if slot == current => {
+                self.pos = None;
+                self.after_removed = Some(current);
+            }
+            Some(current) if slot < current => self.pos = Some(current - 1),
+            _ => {}
+        }
+        if let Some(waiting) = self.after_removed.as_mut()
+            && slot < *waiting
+        {
+            *waiting -= 1;
+        }
     }
 
-    /// Moves the item at `from` so that it ends up at index `to`.
+    /// Moves the entry at `from` so that it ends up at index `to`.
     pub fn move_item(&mut self, from: usize, to: usize) {
         let n = self.items.len();
         if from >= n || to >= n || from == to {
             return;
         }
-        let current = self.current_index().map(|c| {
-            if c == from {
-                to
-            } else {
-                let c = if c > from { c - 1 } else { c };
-                if c >= to { c + 1 } else { c }
-            }
-        });
         let item = self.items.remove(from);
+        let id = self.ids.remove(from);
         self.items.insert(to, item);
-        self.rebuild(current);
+        self.ids.insert(to, id);
+        if !self.shuffle {
+            let current = self.current_id();
+            self.order_by_list(current);
+        }
     }
 
-    /// Makes `index` the current item and returns its path.
+    /// Makes `index` the current entry and returns its path.
     pub fn select(&mut self, index: usize) -> Option<PathBuf> {
-        if index >= self.items.len() {
-            return None;
+        let id = *self.ids.get(index)?;
+        let slot = self.order.iter().position(|&x| x == id)?;
+        self.after_removed = None;
+        if self.shuffle && self.pos.is_none_or(|current| slot > current) {
+            // Not played yet: play it now, and the rest of the round carries on after it.
+            self.order.remove(slot);
+            let at = self.pos.map_or(0, |current| current + 1);
+            self.order.insert(at, id);
+            self.pos = Some(at);
+        } else {
+            self.pos = Some(slot);
         }
-        self.pos = self.order.iter().position(|&i| i == index);
         self.current().map(Path::to_path_buf)
     }
 
     /// The user pressed "next". At the end: wraps with `Repeat::All`, otherwise `None`.
     pub fn next(&mut self) -> Option<PathBuf> {
-        let n = self.items.len();
+        let n = self.order.len();
         if n == 0 {
             return None;
         }
-        match self.pos {
-            None => self.pos = Some(0),
-            Some(p) if p + 1 < n => self.pos = Some(p + 1),
-            Some(_) if self.repeat == Repeat::All => {
-                let last = self.current_index();
-                if self.shuffle {
-                    self.rebuild(None);
-                    // Do not start the new round with the item that just played.
-                    if n > 1 && self.order.first().copied() == last {
-                        self.order.swap(0, 1);
-                    }
+        let target = match self.pos {
+            Some(current) => current + 1,
+            None => self.after_removed.unwrap_or(0),
+        };
+        if target < n {
+            self.pos = Some(target);
+        } else if self.repeat == Repeat::All {
+            let last = self.current_id();
+            if self.shuffle {
+                self.order_shuffled(None);
+                // Do not start the new round with the entry that just played.
+                if n > 1 && self.order.first().copied() == last {
+                    self.order.swap(0, 1);
                 }
-                self.pos = Some(0);
+            } else {
+                self.order = self.ids.clone();
             }
-            Some(_) => return None,
+            self.pos = Some(0);
+        } else {
+            return None;
         }
+        self.after_removed = None;
         self.current().map(Path::to_path_buf)
     }
 
-    /// The user pressed "previous". At the start it restarts the current item (wrapping to the
-    /// last one with `Repeat::All`).
+    /// The user pressed "previous". While shuffling it walks back through what was really played.
+    /// At the start it restarts the current entry (wrapping to the last one with `Repeat::All`).
     pub fn prev(&mut self) -> Option<PathBuf> {
-        let n = self.items.len();
+        let n = self.order.len();
         if n == 0 {
             return None;
         }
         match self.pos {
-            Some(p) if p > 0 => self.pos = Some(p - 1),
+            Some(current) if current > 0 => self.pos = Some(current - 1),
             Some(_) if self.repeat == Repeat::All => self.pos = Some(n - 1),
             Some(_) => {}
             None => self.pos = Some(n - 1),
         }
+        self.after_removed = None;
         self.current().map(Path::to_path_buf)
     }
 
     /// The current file ended by itself: what plays next (`None` = stop).
     pub fn on_end_of_file(&mut self) -> Option<PathBuf> {
-        if self.repeat == Repeat::One {
-            return self.current().map(Path::to_path_buf);
+        if self.repeat == Repeat::One
+            && let Some(path) = self.current()
+        {
+            return Some(path.to_path_buf());
         }
         self.next()
     }
 
     pub fn set_shuffle(&mut self, on: bool) {
-        if self.shuffle != on {
-            self.shuffle = on;
-            let current = self.current_index();
-            self.rebuild(current);
+        if self.shuffle == on {
+            return;
+        }
+        self.shuffle = on;
+        let current = self.current_id();
+        if on {
+            self.order_shuffled(current);
+        } else {
+            self.order_by_list(current);
         }
     }
 
@@ -362,7 +443,7 @@ mod tests {
         p.select(1);
         p.remove(1);
         assert_eq!(p.current(), None);
-        assert_eq!(name(p.next()), Some("a".into()));
+        assert_eq!(name(p.next()), Some("c".into()), "carries on with the entry that followed");
     }
 
     #[test]
@@ -394,5 +475,131 @@ mod tests {
         p.set_shuffle(true);
         p.clear();
         assert!(p.is_empty());
+    }
+
+    #[test]
+    fn removing_the_current_entry_then_next_goes_to_the_one_that_followed() {
+        let mut p = list(&["a", "b", "c", "d"]);
+        p.select(1);
+        p.remove(1);
+        assert_eq!(p.current(), None);
+        assert_eq!(name(p.next()), Some("c".into()), "not back to the top of the list");
+        assert_eq!(name(p.next()), Some("d".into()));
+    }
+
+    #[test]
+    fn removing_the_current_last_entry_ends_the_list_or_wraps_with_repeat_all() {
+        let mut p = list(&["a", "b"]);
+        p.select(1);
+        p.remove(1);
+        assert_eq!(p.next(), None);
+        let mut p = list(&["a", "b"]);
+        p.set_repeat(Repeat::All);
+        p.select(1);
+        p.remove(1);
+        assert_eq!(name(p.next()), Some("a".into()));
+    }
+
+    #[test]
+    fn repeat_one_after_removing_the_current_entry_moves_on_instead_of_stopping() {
+        let mut p = list(&["a", "b", "c"]);
+        p.set_repeat(Repeat::One);
+        p.select(1);
+        p.remove(1);
+        assert_eq!(name(p.on_end_of_file()), Some("c".into()));
+        assert_eq!(name(p.on_end_of_file()), Some("c".into()), "and repeat-one works on the new one");
+    }
+
+    #[test]
+    fn removing_an_entry_before_the_waiting_slot_keeps_the_follower() {
+        let mut p = list(&["a", "b", "c", "d"]);
+        p.select(2);
+        p.remove(2); // follower is d
+        p.remove(0); // a goes: d must still follow
+        assert_eq!(name(p.next()), Some("d".into()));
+    }
+
+    #[test]
+    fn adding_files_mid_round_does_not_make_played_entries_playable_again() {
+        let mut p = list(&["a", "b", "c", "d"]);
+        p.set_shuffle(true);
+        let mut played = vec![p.current().map(Path::to_path_buf)];
+        played.push(p.next());
+        played.push(p.next());
+        p.add(files(&["e", "f"]));
+        while let Some(path) = p.next() {
+            played.push(Some(path));
+        }
+        let mut names: Vec<String> = played.into_iter().flatten().map(|f| f.to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["a", "b", "c", "d", "e", "f"], "each entry exactly once in the round");
+    }
+
+    #[test]
+    fn previous_while_shuffling_walks_back_through_what_was_really_played() {
+        let mut p = list(&["a", "b", "c", "d", "e"]);
+        p.set_shuffle(true);
+        let first = name(p.current().map(Path::to_path_buf));
+        let second = name(p.next());
+        let third = name(p.next());
+        assert_eq!(name(p.prev()), second);
+        assert_eq!(name(p.prev()), first);
+        assert_eq!(name(p.next()), second, "and forward again along the same order");
+        assert!(third.is_some());
+    }
+
+    #[test]
+    fn choosing_an_unplayed_entry_while_shuffling_plays_it_and_the_round_carries_on() {
+        let mut p = list(&["a", "b", "c", "d"]);
+        p.set_shuffle(true);
+        p.select(3);
+        assert_eq!(p.current(), Some(Path::new("d")));
+        let mut seen = vec!["d".to_owned()];
+        while let Some(path) = p.next() {
+            seen.push(path.to_string_lossy().into_owned());
+        }
+        seen.sort();
+        // `a` was the current entry when shuffling began, so it already counts as played.
+        assert_eq!(seen, ["b", "c", "d"], "nothing skipped, nothing repeated");
+    }
+
+    #[test]
+    fn the_same_file_twice_is_two_entries() {
+        let mut p = list(&["a", "a", "b"]);
+        p.select(1);
+        p.remove(0);
+        assert_eq!(p.current_index(), Some(0), "the second `a` is still current");
+        assert_eq!(p.items(), files(&["a", "b"]).as_slice());
+    }
+
+    #[test]
+    fn a_single_entry_with_repeat_all_replays_itself_even_when_shuffled() {
+        let mut p = list(&["a"]);
+        p.set_repeat(Repeat::All);
+        p.set_shuffle(true);
+        assert_eq!(name(p.next()), Some("a".into()));
+        assert_eq!(name(p.on_end_of_file()), Some("a".into()));
+    }
+
+    #[test]
+    fn clearing_while_playing_leaves_an_empty_playlist_that_still_works() {
+        let mut p = list(&["a", "b"]);
+        p.clear();
+        assert!(p.is_empty());
+        assert_eq!(p.current(), None);
+        assert_eq!((p.next(), p.prev()), (None, None));
+        assert_eq!(p.add(files(&["x"])), Some(0));
+        assert_eq!(name(p.next()), Some("x".into()));
+    }
+
+    #[test]
+    fn moving_entries_while_shuffling_keeps_the_current_entry_and_the_order() {
+        let mut p = list(&["a", "b", "c", "d"]);
+        p.set_shuffle(true);
+        p.next();
+        let current = p.current().map(Path::to_path_buf);
+        p.move_item(0, 3);
+        p.move_item(2, 1);
+        assert_eq!(p.current().map(Path::to_path_buf), current);
     }
 }
