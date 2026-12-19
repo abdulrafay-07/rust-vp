@@ -13,7 +13,7 @@ fn main() -> eframe::Result {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("rust-vp")
             .with_inner_size([1100.0, 650.0])
-            .with_min_inner_size([1000.0, 360.0]), // wide enough for the whole controls row
+            .with_min_inner_size([640.0, 360.0]), // the controls row wraps below this width
         ..Default::default()
     };
     eframe::run_native(

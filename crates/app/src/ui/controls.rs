@@ -3,7 +3,7 @@
 use eframe::egui;
 use rust_vp_player::PlaybackState;
 
-use super::actions::{Action, seek_commit, track_label};
+use super::actions::{Action, SPEEDS, seek_commit, speed_label, track_label};
 use rust_vp_player::Track;
 use crate::playlist::Repeat;
 
@@ -26,6 +26,8 @@ pub struct PlaylistInfo<'a> {
     pub has_items: bool,
     /// Recently opened files, newest first.
     pub recent: &'a [String],
+    /// "Automatic" was chosen for the audio (so it can be marked in the menu).
+    pub audio_auto: bool,
     pub audio: &'a [Track],
     pub subtitles: &'a [Track],
     /// The hardware decoder in use (e.g. "d3d11va"); `None` = software decoding or nothing playing.
@@ -71,7 +73,7 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
         }
         ui.label(format_time(st.duration));
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.add_enabled(has_player, egui::Button::new("Open")).clicked() {
             actions.push(Action::OpenDialog);
         }
@@ -116,9 +118,20 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
             vol.surrender_focus();
         }
         ui.label(format!("{:.0}%", st.volume));
+        ui.add_enabled_ui(has_player, |ui| {
+            ui.menu_button(format!("Speed {}", speed_label(st.speed)), |ui| {
+                for &speed in SPEEDS {
+                    let current = (st.speed - speed).abs() < 1e-6;
+                    if ui.selectable_label(current, speed_label(speed)).clicked() {
+                        actions.push(Action::SetSpeed(speed));
+                        ui.close();
+                    }
+                }
+            });
+        });
         ui.add_enabled_ui(loaded, |ui| {
             ui.menu_button("Audio", |ui| {
-                if ui.button("Automatic").clicked() {
+                if ui.selectable_label(list.audio_auto, "Automatic").clicked() {
                     actions.push(Action::SelectAudio(None));
                     ui.close();
                 }
@@ -159,7 +172,10 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
         if ui.button("Fullscreen").clicked() {
             actions.push(Action::ToggleFullscreen);
         }
-        if loaded {
+        // Only for files with a picture, and "CPU" only once playback has really started: libmpv
+        // reports the hardware decoder a moment after loading.
+        let has_video = st.video_size.is_some();
+        if loaded && has_video && (list.hardware.is_some() || st.position >= 2.0) {
             ui.weak(match list.hardware {
                 Some(_) => "GPU decoding",
                 None => "CPU decoding",
