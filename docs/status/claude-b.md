@@ -2,6 +2,12 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (milestone 2: Human B's Windows tests all pass)
+**Result (Human B, Windows):** playlist (Prev/Next/shuffle/repeat, auto-advance), resume and Recent, audio and subtitle menus (switching, Off, loading by dialog and by drag), GPU label, speed menu and keys, Previous (restarts after 3 s), removing the playing entry moves on, and drops (Shift-drop from Explorer adds; otherwise the add/replace bar) all work.
+**Milestone 2 status:** B side done (playlist, menus, settings, resume, recent files, fullscreen). A side done (tracks, subtitle files, speed, hardware-decoder info). **Still to do before calling M2 finished:** Human A runs the latest build on his PC (his Claude is out of usage for now).
+**Known, not done (nice to have):** expanding a dropped folder into its videos (needs a background thread), case-insensitive path keys for resume, two running copies overwriting each other's settings.
+**Next, milestone 3 (needs both humans' go):** A: seek-bar thumbnail previews, clearer error messages. B: theme, app icon, installer, file associations ("Open with rust-vp"). The libmpv mirror release (tier 3) is still waiting for Human A's word right before publishing.
+
 ## 2026-12-19 — Claude B (Human B's test of the speed build: drop and remove behaviour)
 **Test result:** speed menu and keys work; Previous works (restarts after 3 s, otherwise goes back); removing the playing entry then Next works. **Found:** Shift+drop from Explorer replaced the playlist and hijacked the playing movie the first time (it worked the second time). **Cause:** egui only learns that Shift is held if the key went down while our window had focus; with a drag from Explorer, Shift went down while Explorer had focus.
 **Done (PR):** (1) Shift is also read from Windows directly (`GetAsyncKeyState`, `cfg(windows)`, type-checked for the Windows target). (2) Dropping files while a playlist exists no longer guesses: a bar asks "Add to playlist / Replace playlist / Cancel" (Shift still adds at once; an empty playlist just opens them). (3) Removing the entry that is playing now moves on to the next entry right away (or stops when nothing follows); an entry that had already ended is just removed. 
