@@ -18,6 +18,7 @@ use eframe::egui;
 use rust_vp_player::{Player, PlayerError, PlayerEvent, Track, VOLUME_MAX, VOLUME_MIN};
 
 use crate::media;
+use crate::online::{self, Hit};
 use crate::playlist::Playlist;
 use crate::settings::{self, Saver, Settings};
 use crate::window;
@@ -67,6 +68,16 @@ const VOLUME_STEP: f64 = 5.0;
 
 type SubtitleLookup = (Receiver<Option<PathBuf>>, String);
 
+/// The "Find subtitles online" window and what it is waiting for.
+enum Online {
+    Closed,
+    /// Asked once: waiting for the user to agree to send the file name to SubDL.
+    Consent,
+    Searching(Receiver<Result<Vec<Hit>, String>>, PathBuf),
+    Results(Vec<Hit>, PathBuf),
+    Downloading(Receiver<Result<PathBuf, String>>),
+}
+
 type FolderScan = (Receiver<Vec<PathBuf>>, Vec<PathBuf>, Option<PathBuf>, bool);
 
 pub struct App {
@@ -108,6 +119,7 @@ pub struct App {
     subtitle_lookup: Option<SubtitleLookup>,
     /// The seek-bar preview picture as an egui texture, and the moment it shows.
     preview_texture: Option<(f64, egui::TextureHandle)>,
+    online: Online,
     /// Fullscreen: when the mouse last moved (the controls and the cursor hide after a pause).
     last_pointer_move: Instant,
     last_pointer_pos: Option<egui::Pos2>,
@@ -179,6 +191,7 @@ impl App {
             scan: None,
             subtitle_lookup: None,
             preview_texture: None,
+            online: Online::Closed,
             settings,
         };
         app.playlist.set_shuffle(app.settings.shuffle);
@@ -328,6 +341,141 @@ impl App {
             });
     }
 
+    /// Looks for subtitles for `video` on a worker thread (only ever after the user asked).
+    fn start_online_search(&mut self, ctx: &egui::Context, video: PathBuf) {
+        let Some(key) = online::api_key() else { return };
+        let name = video.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let language = self.settings.online_language.clone();
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(online::search(key, &name, &language));
+            ctx.request_repaint();
+        });
+        self.online = Online::Searching(rx, video);
+    }
+
+    /// Downloads result `index` and saves it next to the video (worker thread).
+    fn start_online_download(&mut self, ctx: &egui::Context, index: usize) {
+        let Online::Results(hits, video) = &self.online else { return };
+        let Some(hit) = hits.get(index) else { return };
+        let (url, video) = (hit.url.clone(), video.clone());
+        let language = self.settings.online_language.clone();
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = online::download(&url).and_then(|(extension, data)| {
+                let path = online::output_path(&video, &language, &extension);
+                std::fs::write(&path, data)
+                    .map(|()| path)
+                    .map_err(|_| "Could not save the subtitle next to the video (is the folder read-only?).".to_owned())
+            });
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        self.online = Online::Downloading(rx);
+    }
+
+    /// Picks up the answer of the online search or download, if it has come.
+    fn poll_online(&mut self) -> Option<Action> {
+        match &self.online {
+            Online::Searching(rx, video) => match rx.try_recv() {
+                Ok(Ok(hits)) => {
+                    let video = video.clone();
+                    self.online = Online::Results(hits, video);
+                }
+                Ok(Err(text)) => {
+                    self.notice = Some(text);
+                    self.online = Online::Closed;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.online = Online::Closed,
+            },
+            Online::Downloading(rx) => match rx.try_recv() {
+                Ok(Ok(path)) => {
+                    self.online = Online::Closed;
+                    return Some(Action::LoadSubtitle(path));
+                }
+                Ok(Err(text)) => {
+                    self.notice = Some(text);
+                    self.online = Online::Closed;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.online = Online::Closed,
+            },
+            _ => {}
+        }
+        None
+    }
+
+    /// The "Find subtitles online" window.
+    fn online_window(&self, ctx: &egui::Context) -> Vec<Action> {
+        let mut actions = Vec::new();
+        if matches!(self.online, Online::Closed) {
+            return actions;
+        }
+        egui::Window::new("Find subtitles online")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| match &self.online {
+                Online::Closed => {}
+                Online::Consent => {
+                    ui.label("To find subtitles, rust-vp sends the name of the video file (not the video)");
+                    ui.label("and the language you pick to SubDL (subdl.com), which also sees your internet address.");
+                    ui.label("Nothing is sent unless you use this menu entry. Subtitles are saved next to the video.");
+                    ui.horizontal(|ui| {
+                        if ui.button("OK, go ahead").clicked() {
+                            actions.push(Action::OnlineAgree);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            actions.push(Action::OnlineClose);
+                        }
+                    });
+                }
+                Online::Searching(..) | Online::Downloading(_) => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(if matches!(self.online, Online::Searching(..)) { "Searching..." } else { "Downloading..." });
+                    });
+                }
+                Online::Results(hits, _) => {
+                    let current = self.settings.online_language.as_str();
+                    let shown = online::LANGUAGES.iter().find(|(code, _)| *code == current).map_or(current, |(_, name)| *name);
+                    ui.horizontal(|ui| {
+                        ui.label("Language:");
+                        egui::ComboBox::from_id_salt("online_language").selected_text(shown).show_ui(ui, |ui| {
+                            for (code, name) in online::LANGUAGES {
+                                if ui.selectable_label(*code == current, *name).clicked() && *code != current {
+                                    actions.push(Action::OnlineLanguage((*code).to_owned()));
+                                }
+                            }
+                        });
+                    });
+                    ui.separator();
+                    if hits.is_empty() {
+                        ui.label("No subtitles found for this file name in that language.");
+                    }
+                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                        for (index, hit) in hits.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.button("Use").clicked() {
+                                    actions.push(Action::OnlineUse(index));
+                                }
+                                let hearing = if hit.hearing_impaired { " [HI]" } else { "" };
+                                ui.label(format!("{:.0}%  {}{}", hit.score * 100.0, hit.release, hearing));
+                            });
+                        }
+                    });
+                    ui.separator();
+                    if ui.button("Close").clicked() {
+                        actions.push(Action::OnlineClose);
+                    }
+                }
+            });
+        actions
+    }
+
     fn poll_dialog(&mut self) -> Option<Action> {
         let rx = self.dialog.as_ref()?;
         match rx.try_recv() {
@@ -442,6 +590,43 @@ impl App {
                 return;
             }
             Action::SubtitleDialog => return self.start_dialog(ctx, DialogKind::Subtitle),
+            Action::OnlineFind => {
+                // Only with a key in the build, and only for the video that is playing.
+                if let (Some(_), Some(video)) = (online::api_key(), self.loaded_file.as_deref().map(PathBuf::from)) {
+                    if self.settings.online_subtitles {
+                        self.start_online_search(ctx, video);
+                    } else {
+                        self.online = Online::Consent;
+                    }
+                }
+                return;
+            }
+            Action::OnlineAgree => {
+                self.settings.online_subtitles = true;
+                self.persist();
+                if let Some(video) = self.loaded_file.as_deref().map(PathBuf::from) {
+                    self.start_online_search(ctx, video);
+                } else {
+                    self.online = Online::Closed;
+                }
+                return;
+            }
+            Action::OnlineLanguage(code) => {
+                self.settings.online_language = code;
+                self.persist();
+                if let Some(video) = self.loaded_file.as_deref().map(PathBuf::from) {
+                    self.start_online_search(ctx, video);
+                }
+                return;
+            }
+            Action::OnlineUse(index) => {
+                self.start_online_download(ctx, index);
+                return;
+            }
+            Action::OnlineClose => {
+                self.online = Online::Closed;
+                return;
+            }
             Action::Dropped { files, folders, subtitle, shift } if !folders.is_empty() => {
                 // Reading folders can take a while: do it off the UI thread.
                 let (tx, rx) = mpsc::channel();
@@ -641,6 +826,11 @@ impl App {
             Action::OpenDialog
             | Action::AddDialog
             | Action::SubtitleDialog
+            | Action::OnlineFind
+            | Action::OnlineAgree
+            | Action::OnlineLanguage(_)
+            | Action::OnlineUse(_)
+            | Action::OnlineClose
             | Action::OpenFiles(_)
             | Action::AddFiles(_)
             | Action::PlayIndex { .. }
@@ -826,6 +1016,7 @@ impl eframe::App for App {
         let mut pending: Vec<Action> = Self::input_actions(&ctx);
         pending.extend(self.poll_dialog());
         pending.extend(self.poll_scan());
+        pending.extend(self.poll_online());
 
         // Notice bar above the picture, so errors never cover the video.
         let startup_error = self.player.as_ref().err().map(ToString::to_string);
@@ -856,6 +1047,7 @@ impl eframe::App for App {
                 });
             });
         }
+        pending.extend(self.online_window(&ctx));
         let fullscreen = Self::is_fullscreen(&ctx);
         // Fullscreen: the controls float over the picture, shown while the mouse moves, while it
         // is near the bottom edge, or while a menu is open.

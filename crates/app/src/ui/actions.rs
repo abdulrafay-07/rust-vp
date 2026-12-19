@@ -20,6 +20,15 @@ pub enum Action {
     AddFiles(Vec<PathBuf>),
     /// Pick a subtitle file in the system dialog and show it.
     SubtitleDialog,
+    /// "Find subtitles online..." in the Subtitles menu.
+    OnlineFind,
+    /// The user agreed to the privacy note.
+    OnlineAgree,
+    /// Search again in another language (a SubDL code).
+    OnlineLanguage(String),
+    /// Download the result with this index and load it.
+    OnlineUse(usize),
+    OnlineClose,
     /// Show this subtitle file (loaded from disk).
     LoadSubtitle(PathBuf),
     /// `None` = automatic.
