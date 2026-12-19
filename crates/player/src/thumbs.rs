@@ -223,15 +223,16 @@ impl Thumbnailer {
                 _ => {}
             }
         }
-        if let Some(seconds) = self.in_flight {
-            if self.file_loaded && self.restarted {
-                let patient = self.restarted_at.is_some_and(|at| at.elapsed() > FRAME_PATIENCE);
-                // Asked every time: libmpv must hear that the last frame was taken.
-                let new_frame = self.render.frame_ready();
-                if new_frame || patient {
-                    self.draw(seconds);
-                    self.in_flight = None;
-                }
+        if let Some(seconds) = self.in_flight
+            && self.file_loaded
+            && self.restarted
+        {
+            let patient = self.restarted_at.is_some_and(|at| at.elapsed() > FRAME_PATIENCE);
+            // Asked every time: libmpv must hear that the last frame was taken.
+            let new_frame = self.render.frame_ready();
+            if new_frame || patient {
+                self.draw(seconds);
+                self.in_flight = None;
             }
         }
         self.advance();
