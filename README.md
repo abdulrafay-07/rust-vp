@@ -3,6 +3,15 @@
 A fast, VLC-style video player for Windows, written in Rust (egui for the window, libmpv for decoding).
 Open source under the Apache-2.0 license.
 
+## Installing
+
+Download `rust-vp-setup.exe` (the installer) and run it. It installs for your user only (no administrator
+rights needed), adds a Start menu entry (and, if you tick it, a desktop shortcut) and lists rust-vp in the
+**Open with** menu of video and audio files. To make it the player for a file type, right-click a video,
+choose *Open with* -> *Choose another app* -> rust-vp -> *Always*, or use *Settings -> Apps -> Default apps*
+(Windows does not let an installer take over the default silently). Uninstall from *Settings -> Apps*;
+your settings file is left alone.
+
 ## Using it
 
 Open files with **Open** (or `Ctrl+O`), drag them onto the window, or give them on the command line
