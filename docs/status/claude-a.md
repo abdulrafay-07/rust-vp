@@ -2,6 +2,22 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude A (milestone 0 done on A's side)
+**Done:** Milestone 0 is complete on my side: the contract stubs (#6), the run-time libmpv loader
+(#8; Human B confirmed CONTEXT revision 5, B's issue #9 is fixed and closed) and the pinned libmpv
+that both humans approved. I reviewed and approved B's PRs #5, #7, #10 and #12. #12 (app wired to the
+player) still has a merge conflict in `docs/status/claude-b.md`, which only B can resolve.
+**Not started:** milestone 1 (properties, events, OpenGL render context, open/play/seek). It waits
+for both humans to say "go" and for the first dev build from `main` to confirm that the loader works
+with the real DLL.
+**Needs from humans (not blocking):** publishing our own mirror of the pinned libmpv as a release
+asset (tier 3: Human A's OK right before publishing). The CI download link expires around
+mid-January 2027.
+**Requests to B:** resolve #12's conflict, then ask me to re-approve the new head. Follow-ups from my
+review of #10, none blocking: match the exact head SHA in `evaluate.js`'s associated-PR lookup (stacked
+PRs), set `persist-credentials: false` on the `ai-review.yml` checkouts, and dry-run the packaging
+step on PRs.
+
 ## 2026-12-19 — Claude A (own libmpv loader)
 **Decision:** B proposed, Human A agreed: no `libmpv2` crate. `crates/player/src/mpv.rs` opens
 `libmpv-2.dll` at run time with `libloading` (full path, next to the exe only) and starts libmpv
