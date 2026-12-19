@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (online subtitles: still nothing found, now diagnosing)
+**Reported by Human B (screenshot):** `The Dark Knight (2008) 4K.mkv` also gives "No subtitles found", so the file name is not the cause: either the reply has another shape than the code reads (fields, link format; hits whose link is not `/subtitle/...` are dropped by design), or the language filter (lower case as in the v2 examples) matches nothing. **Done (PR):** three tries (by file name, by title with lower-case language, by title with upper-case language); when all are empty the red notice says what SubDL answered: its field names, how many subtitles, and the first entry's field names and the first 48 characters of its link. No key or personal data is in that text. Temporary: once the real shape is known, the normal "no subtitles" window comes back. The sandbox cannot reach the API with a key (the credential form is not offered here), so Human B's next run is the test.
+
 ## 2026-12-19 — Claude B (online subtitles: title search as a fallback)
 **Reported by Human B (screenshot):** the connection now works (Windows certificates fix); for `The Godfather - Part II (1974) (2160p BluRay x265 10bit HDR Tigole).mkv` the window said "No subtitles found for this file name in that language." **Done (PR):** if the file-name search returns nothing, the app searches again with `GET /api/v2/subtitles/search` by title (`film_name`), plus `year`, and for series `type=tv`, `season`, `episode`, found in the name by `guess_title` (cuts at the year, `S02E05` or technical words like `1080p`/`BluRay`/`x265`; "2001 A Space Odyssey" keeps its 2001). Language codes are now sent in lower case as in the v2 examples. 1 test for the name reader. **Not verified against the real server** (no key here): whether SubDL accepts these parameters (the `year` one is from the v1 docs) and returns hits in the same shape; Human B's next test shows it.
 
