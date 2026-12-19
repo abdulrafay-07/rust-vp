@@ -1024,7 +1024,7 @@ impl eframe::App for App {
         let startup_error = self.player.as_ref().err().map(ToString::to_string);
         if let Some(text) = startup_error.or_else(|| self.notice.clone()) {
             egui::Panel::top("notice").show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.colored_label(egui::Color32::from_rgb(235, 110, 110), &text);
                     if self.player.is_ok() && ui.small_button("Dismiss").clicked() {
                         self.notice = None;
