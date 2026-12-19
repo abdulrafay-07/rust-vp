@@ -11,5 +11,6 @@ egui = "0.38"
 # `glow` is required: Player::new needs eframe's OpenGL context (CreationContext::gl).
 eframe = { version = "0.38", default-features = false, features = ["glow"] }
 
-# libmpv2 is added in the PR that loads libmpv, once the libmpv source is approved
-# (docs/status/claude-a.md, "libmpv").
+# Opens libmpv-2.dll at run time (see src/mpv.rs). We use our own thin binding instead of the
+# `libmpv2` crate: no LGPL crate linked into the program and no mpv.lib import library to build.
+libloading = "0.9"
