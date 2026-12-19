@@ -25,12 +25,15 @@ Open files with **Open** (or `Ctrl+O`), drag them onto the window, or give them 
 | M | mute |
 | F, Esc | fullscreen, leave fullscreen |
 | N, P | next, previous file |
+| G, H | subtitles 0.1 s earlier / later (the Subtitles menu also has the size) |
+| [ , ] , = | slower, faster, normal speed |
 | L | show / hide the playlist |
 | S, R | shuffle, cycle repeat (off / all / one) |
 | Ctrl+O, Ctrl+A | open files, add files to the playlist |
 
 The **Audio** and **Subtitles** menus switch tracks; subtitle files can be loaded from the Subtitles
-menu or dropped on the window.
+menu or dropped on the window. A subtitle file with the same name as the video (`movie.srt`) is loaded
+automatically, also for the videos of a dropped folder.
 
 ## What it remembers, and where
 
