@@ -1,0 +1,9 @@
+[workspace]
+resolver = "3"
+# Glob: new crates (e.g. A's crates/player) join automatically, so this file rarely changes.
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/frenzyali/rust-vp"
