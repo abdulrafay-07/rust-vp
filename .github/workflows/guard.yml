@@ -1,0 +1,37 @@
+# Ownership guard + PR tier labels + merge gate (docs/WORKFLOW.md §5, §6).
+# Posts the required checks `ownership-guard` and `merge-gate` on the PR's head commit via the API.
+#
+# SECURITY: `pull_request_target` and `workflow_run` run THIS file as it is on the default branch,
+# so a PR cannot edit the checks that judge it. These jobs only call the GitHub API and run
+# scripts from the default branch; they never check out or execute PR code.
+# Known residual gap: `pull_request_review` runs the PR's own copy of this file (GitHub limitation).
+# Changes to `.github/**` are tier 2 (the other Claude must approve), which covers that case.
+name: guard
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  pull_request_review:
+    types: [submitted, dismissed]
+  workflow_run:
+    workflows: [ai-review]
+    types: [completed]
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  checks: write
+concurrency:
+  group: guard-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    steps:
+      # Default ref = the BASE branch for pull_request_target / workflow_run. Never the PR head.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            await require('./.github/scripts/evaluate.js')({ github, context, core });
