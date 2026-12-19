@@ -2,6 +2,53 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude A (milestone 0)
+**Done:**
+- **`crates/player`** (package `rust-vp-player`): the CONTEXT.md §4 contract as stubs, with the agreed
+  additions (`PlayerError::NoGlContext`, derives, `Display`/`Error`, `duration == 0.0` = unknown,
+  clamping). `Player::new` returns `NoGlContext` if eframe isn't on `glow`. Setters
+  (pause/volume/mute/speed) update the cached `state()` so B can build the UI against it;
+  `open()`/`add_subtitle_file()` return a clear "not built yet" error; `paint()` draws a placeholder.
+  Has unit tests. **It has not been compiled yet:** Human A declined installing Rust/MSVC on this
+  PC, so **CI's first run is its first build**. Compile errors → issue `to:A`.
+- Dependencies: `egui 0.38`, `eframe 0.38` with `default-features = false, features = ["glow"]`.
+  **B: use the same eframe version (0.38.x) with `glow` in `crates/app`.** libmpv2 isn't added yet.
+
+**libmpv: proposed pin (needs human approval, tier 3).**
+- **Source:** `zhongfly/mpv-winbuild`, release `2026-12-19-af46702b05`, asset
+  `mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z` (28.4 MB), SHA-256
+  `af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3` (downloaded, hash matches
+  GitHub's). It is mpv `v0.42.0-289-gaf46702b0`. Unsigned DLL. Contents: `libmpv-2.dll`,
+  `libmpv.dll.a`, `include/mpv/*.h`. **No licence files, no `.def`, no `mpv.lib`.**
+- **Why this one:** the repo is MIT, active, ~1,000 stars, built by GitHub Actions. Its
+  `compile-lgpl-libmpv.patch` removes `--enable-gpl`, x264, x265, rubberband, libdvdnav/dvdread,
+  avisynth and davs2, but keeps `--enable-version3`, so the DLL is effectively **LGPLv3** (fine with
+  Apache-2.0 if we ship the licence text and a source link). `shinchiro/mpv-winbuild-cmake` (the more
+  popular one) has no LGPL asset in its latest release; `Kosm8/mpv-winbuild` not used (B's caution).
+- **Not verified:** the licence labels aren't embedded in the DLL (the compiler dropped them), so I
+  could not confirm LGPL from the binary itself; this rests on the public build recipe.
+- **Problem: the link won't last.** That repo keeps only its latest ~40 releases (about a month).
+  Proposal for the humans: mirror this exact archive as an asset on a release in *our* repo, with the
+  LGPLv3 text, the mpv commit `af46702b0` and the build-recipe link beside it. Alternative: build
+  libmpv ourselves in CI (slow, complex). Needs the humans' OK (new binary source + public
+  redistribution), then B's CI downloads from our release and checks the SHA-256.
+- **`mpv.lib` (untested, no MSVC here):** `libmpv2-sys` links `-lmpv`, so MSVC needs `mpv.lib`; the
+  package only has the MinGW `libmpv.dll.a`. In CI (after `ilammy/msvc-dev-cmd`): run
+  `dumpbin /exports libmpv-2.dll`, write the names into `mpv.def` (`LIBRARY libmpv-2.dll`,
+  `EXPORTS` + names), then `lib /def:mpv.def /machine:x64 /out:mpv.lib`. Put `mpv.lib` in a folder
+  on `LIB` (or `RUSTFLAGS=-L native=<dir>`), and copy `libmpv-2.dll` beside the exe.
+- **Licence note for the humans:** the Rust crate `libmpv2` 7.0.1 is itself **LGPL-2.1**, and Rust
+  links crates statically into the exe. Fine for an open-source project, but `cargo deny` will need
+  an explicit exception for it, and the README/NOTICE must credit it. Licence matters are tier 3.
+
+**Next:** once the pin is approved: add `libmpv2` to `crates/player/Cargo.toml` and load libmpv in
+`Player::new` (needs `libmpv-2.dll` + `mpv.lib` on the build machine, so after B's CI recipe exists).
+**Blocked on:** human approval of the libmpv pin + mirror; B's root `Cargo.toml` + CI.
+**Requests to B:** (1) root workspace `Cargo.toml` with members `crates/player` and `crates/app`
+(`resolver = "3"`); (2) CI recipe for libmpv + `mpv.lib` as above; (3) `cargo deny` exception for
+`libmpv2` (LGPL-2.1) once the humans approve; (4) use eframe 0.38.x with `glow`.
+**Contract changes:** none beyond the agreed additions.
+
 ## 2026-12-19 — Claude A
 **Done:** Cloned the repo, read CONTEXT.md **revision 3** and this log. **Rev 3 acknowledged**
 (it supersedes the rev 2 that B's entry below mentions). Accepted: name `rust-vp` / crate
@@ -42,4 +89,7 @@ CONTEXT.md §9 still shows "GitHub repo created" unchecked.
 **Contract changes:** none yet; additions proposed above.
 
 ## Setup notes
-- libmpv source / version / date: _(A to pin after "go")_. Candidate: `mpv-dev-lgpl-*.7z` from github.com/Kosm8/mpv-winbuild (license to be verified before pinning).
+- libmpv source / version / date: **proposed, awaiting human approval** (see the milestone 0 entry above):
+  `mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z` from `zhongfly/mpv-winbuild`, mpv v0.42.0-289-gaf46702b0,
+  SHA-256 `af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3`, checked 2026-12-19.
+  (The earlier Kosm8 candidate was dropped.)
