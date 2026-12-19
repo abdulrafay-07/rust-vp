@@ -28,6 +28,7 @@ const MAX_REPLY_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_ZIP_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SUBTITLE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ZIP_ENTRIES: usize = 500;
+const MAX_REDIRECTS: u32 = 3;
 
 /// Languages offered in the menu: (code SubDL expects, name shown).
 pub const LANGUAGES: &[(&str, &str)] = &[
@@ -69,6 +70,10 @@ pub struct Hit {
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
+        // Redirects are never followed blindly: the app's key must not travel to another host, and a
+        // download may only be sent on to SubDL's own addresses (see `download`).
+        .max_redirects(0)
+        .max_redirects_will_error(false)
         .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
         .user_agent(USER_AGENT)
         .build()
@@ -96,6 +101,9 @@ pub fn search(key: &str, file_name: &str, language: &str) -> Result<Vec<Hit>, St
         .query("subs_per_page", "30")
         .call()
         .map_err(|e| explain(&e))?;
+    if reply.status().is_redirection() {
+        return Err("SubDL answered in an unexpected way.".to_owned());
+    }
     let body = reply
         .body_mut()
         .with_config()
@@ -145,10 +153,33 @@ pub fn download_url(link: &str) -> Option<String> {
     safe.then(|| format!("{DOWNLOAD_HOST}{path}"))
 }
 
+/// Whether `link` is an `https://` address on subdl.com or one of its subdomains (nothing else, no
+/// user name, port or odd characters in the host).
+pub fn is_subdl_address(link: &str) -> bool {
+    let Some(rest) = link.strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let plain = !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    plain && (host == "subdl.com" || host.ends_with(".subdl.com"))
+}
+
 /// Downloads a subtitle (a zip file) and returns the subtitle inside: its extension (`srt`) and bytes.
 pub fn download(url: &str) -> Result<(String, Vec<u8>), String> {
-    let url = download_url(url).ok_or_else(|| "That subtitle has no usable download link.".to_owned())?;
-    let mut reply = agent().get(&url).call().map_err(|e| explain(&e))?;
+    let mut url = download_url(url).ok_or_else(|| "That subtitle has no usable download link.".to_owned())?;
+    let agent = agent();
+    let mut hops = 0;
+    let mut reply = loop {
+        let reply = agent.get(&url).call().map_err(|e| explain(&e))?;
+        if !reply.status().is_redirection() {
+            break reply;
+        }
+        // Followed only to SubDL's own addresses, a few times.
+        hops += 1;
+        let next = reply.headers().get("location").and_then(|v| v.to_str().ok()).filter(|l| is_subdl_address(l));
+        match next {
+            Some(next) if hops <= MAX_REDIRECTS => url = next.to_owned(),
+            _ => return Err("SubDL sent the download somewhere unexpected, so it was not fetched.".to_owned()),
+        }
+    };
     let bytes = reply
         .body_mut()
         .with_config()
@@ -250,6 +281,21 @@ mod tests {
         assert_eq!(download_url("/other/1.zip"), None);
         assert_eq!(download_url("/subtitle/1.zip?api_key=x"), None, "no query strings");
         assert_eq!(download_url("subtitle/1.zip"), None);
+    }
+
+    #[test]
+    fn redirects_are_followed_only_to_subdl_addresses() {
+        assert!(is_subdl_address("https://dl.subdl.com/subtitle/1.zip"));
+        assert!(is_subdl_address("https://cdn.dl.subdl.com/x"));
+        assert!(is_subdl_address("https://subdl.com/a"));
+        assert!(!is_subdl_address("http://dl.subdl.com/x"), "no plain http");
+        assert!(!is_subdl_address("https://evil.example/subdl.com"));
+        assert!(!is_subdl_address("https://notsubdl.com/x"));
+        assert!(!is_subdl_address("https://subdl.com.evil.example/x"));
+        assert!(!is_subdl_address("https://subdl.com@evil.example/x"), "user name trick");
+        assert!(!is_subdl_address("https://dl.subdl.com:8443/x"), "no ports");
+        assert!(!is_subdl_address("//evil.example/x"));
+        assert!(!is_subdl_address(""));
     }
 
     #[test]
