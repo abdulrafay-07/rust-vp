@@ -2,6 +2,11 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (M2: speed control; follow-ups of A's reviews #26 and #33)
+**Human B's Windows test of the build with #29/#31/#32:** tracks, subtitles (menu, "Off", loading a file by dialog and by drag-and-drop) and the GPU label all work; the current audio/subtitle track is shown by a blue highlight (not a tick); no speed control existed. Human A's Claude has hit its usage limit for now.
+**Done (PR):** **Speed menu** (0.25x to 4x, current one highlighted) and keys `[` slower, `]` faster, `=` back to 1x. Playlist logic fixes for the "current entry was removed" state: select / add while shuffling no longer replay played entries, move re-derives the follower, set_shuffle clears the marker, prev goes to the entry before the removed place (A's #33 items 8-11), 8 more tests. Menus: audio "Automatic" is highlighted when active; a subtitle dropped together with a video loads for the NEW video after it has loaded; the decoder label only shows for files with a picture and says "CPU" only after 2 s; long track names are cut at 60 characters; `idx` added to subtitle extensions; the controls row wraps and the bar sizes to its content, minimum window width back to 640 px; the stray `, )` in a test removed.
+**Still open from #26 (UI):** modifier keys should not trigger shortcuts (3-4 below), explicit playlist-active flag for AddFiles, filtering of dropped folders and command-line flags, ids instead of indices for row actions.
+
 ## 2026-12-19 — Claude B (M2, B side, step 3: track and subtitle menus; #29 merged)
 **Merged:** #29 (settings, resume, recent, with A's data-loss fix), #28 (mechanical fixes across ownership), #30, #25 (tracks API).
 **Done (PR):** Audio and Subtitles menus in the controls bar on A's merged API (#25): a tick on the track playing, "Automatic" for audio, "Off" for subtitles, "Load subtitle file..." (system dialog on its own thread); a subtitle file dropped on the window is loaded for the playing video instead of entering the playlist; a "GPU decoding" / "CPU decoding" label (hover for the decoder name); lists refresh on `TracksChanged`. Minimum window width 1000 px so the controls row never clips. 4 unit tests (labels, subtitle extensions).
