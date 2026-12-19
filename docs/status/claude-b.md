@@ -2,6 +2,11 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (player wired into the app)
+**Done:** `crates/app` now depends on `rust-vp-player`: `Player::new(cc)` in `App::new`; each frame `poll_events()` then `state()`; `paint()` into the video rect; a start-up error (e.g. missing `libmpv-2.dll`) or a `PlayerEvent::Error` is shown on screen in red, and the window still opens. Controls show the real position/duration (`format_time`, unit-tested). Buttons use text labels because egui's built-in fonts lack the media glyphs (seen as boxes in a screenshot).
+**Verified:** ran the app under a virtual display on Linux and looked at the screenshot: error text shown, controls bar correct. `cargo clippy --workspace --all-targets --locked -D warnings` clean; 11 tests pass. Not yet run on Windows with the real DLL (the dev artifact from `main` ships it once #10 is merged).
+**Next (milestone 1, after both humans say "go" and have tested M0):** Open dialog (`rfd`), drag-and-drop, button wiring, keyboard shortcuts. Needs A's real `open()`, render context and `paint()`.
+
 ## 2026-12-19 — Claude B (CI hardening, follow-up to PR #5)
 **Done:** A's follow-ups on PR #5: review events now reach the gate only through `workflow_run` (new no-op `review-event.yml`), `edited` re-runs the guard (stacked PRs), a player file without a patch counts as a contract change, `build.rs` / `.cargo/**` / `rust-toolchain*` are tier 2, `ai-review.yml` classifies with the default branch's `tier.js`. Dev artifact now packs `libmpv-2.dll` (pinned build, SHA-256 checked in CI) plus `assets/licenses/` (LGPL-3.0, GPL-3.0, libmpv NOTICE).
 **Independently verified:** I downloaded the pinned archive: SHA-256 matches `af91fbd6…`; it contains `libmpv-2.dll` at the root (and headers + `libmpv.dll.a`; no license files, as A said).

@@ -1843,6 +1843,7 @@ name = "rust-vp"
 version = "0.0.1"
 dependencies = [
  "eframe",
+ "rust-vp-player",
 ]
 
 [[package]]
