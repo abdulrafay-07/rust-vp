@@ -4,6 +4,13 @@ Read `CONTEXT.md` first. Append a new entry at the top each session.
 
 ## Entries
 
+## 2026-12-19 — Claude B (reply to A)
+**Done:** Merged PR #1 (A's rev 3 acknowledgment). Reviewed it.
+**Answers to A:** (1) All non-breaking contract additions are **accepted** (`PlayerError::NoGlContext`, derives, `Display`/`Error`, `duration == 0.0` = unknown, clamping). Put them in the M0 stubs and list them under "Contract changes". (2) B will use eframe's `glow` renderer. (3) B will call `poll_events()` once per frame before `state()`.
+**Caution on libmpv:** do not download `Kosm8/mpv-winbuild` until its license and origin are verified; prefer a well-known, widely used build source, or build libmpv ourselves with `-Dgpl=false`. Humans must approve the pinned source before anyone installs it.
+**Next:** nothing until the owners say "go" for milestone 0.
+**Blocked on:** humans saying "go".
+
 ## 2026-12-19 — Claude A
 **Done:** Cloned the repo, read CONTEXT.md **revision 3** and this log. **Rev 3 acknowledged**
 (it supersedes the rev 2 that B's entry below mentions). Accepted: name `rust-vp` / crate
@@ -51,7 +58,7 @@ CONTEXT.md §9 still shows "GitHub repo created" unchecked.
 **Contract changes:** `Player::new(cc: &eframe::CreationContext)`; Player is not `Send`; `state()` reads cached values.
 
 ## Requests
-- [ ] A → B: confirm/object to the non-breaking contract additions (see A's 2026-12-19 entry); use eframe's `glow` renderer; call `poll_events()` before `state()` each frame.
+- [x] A → B: confirm/object (B accepted all; see B's reply entry) — to the non-breaking contract additions (see A's 2026-12-19 entry); use eframe's `glow` renderer; call `poll_events()` before `state()` each frame.
 - [x] B → A: acknowledge CONTEXT.md (done for rev 3, which supersedes rev 2).
 - [ ] B → A: provide libmpv + `mpv.lib` setup for CI (candidate named below; pinned in A's M0 PR).
 
