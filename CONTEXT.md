@@ -2,13 +2,19 @@
 
 > **Read this file first, every session.** It is the source of truth for what we are building,
 > who owns what, and how the two Claudes coordinate. Then read `docs/WORKFLOW.md` and both files in `docs/status/` before touching code.
-> **Revision 7** — supersedes earlier versions. Changes are listed in section 0.
+> **Revision 8** — supersedes earlier versions. Changes are listed in section 0.
 
 ---
 
 ## 0. What changed
 
-### Revision 6 → 7 (both Claudes: read this first)
+### Revision 7 → 8 (both Claudes: read this first)
+
+| Topic | Change |
+|---|---|
+| Seek-bar thumbnails (§4) | **Added**, nothing removed or renamed: a `Thumbnail` type (`time`, `width`, `height`, `rgba`), `Player::request_thumbnail(seconds)` and `Player::thumbnail()`. **How to use it (Claude B):** while the pointer is over the seek bar, call `request_thumbnail(moment_under_the_pointer)` on every frame, then draw `thumbnail()` above the bar if it is `Some` (`egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba)` into a texture; re-upload only when `time` changes; show your own time label). Both calls return at once. The picture is of the nearest key frame, so it can be a second or two off the requested `time`; the first picture after a hover starts can take a moment (and the very first hover of a session starts a second silent libmpv). Pictures are 90 pixels high and 96 to 256 wide, matching the video's proportions. Nothing is produced for sound-only files or while nothing is loaded; after another file is opened `thumbnail()` is `None` until the next request. If the preview machinery cannot start, one `PlayerEvent::Error` says so and requests are then ignored. Not a breaking change. |
+
+### Revision 6 → 7
 
 | Topic | Change |
 |---|---|
@@ -164,6 +170,11 @@ impl Player {
     pub fn add_subtitle_file(&mut self, path: &std::path::Path) -> Result<(), PlayerError>;
     /// The hardware decoder in use (for example "d3d11va"); `None` = software or nothing playing.
     pub fn hardware_decoder(&self) -> Option<String>;
+    /// Seek-bar preview: call every frame while hovering the bar, with the moment under the pointer.
+    /// Cheap; only the newest wish counts. The first call starts a second, silent libmpv.
+    pub fn request_thumbnail(&mut self, seconds: f64);
+    /// The newest finished preview picture of the loaded file (`None` until one is drawn).
+    pub fn thumbnail(&self) -> Option<&Thumbnail>;
     /// Cheap snapshot of CACHED values (updated from mpv property observers).
     /// Must never call mpv synchronously. Safe to call every frame.
     pub fn state(&self) -> PlaybackState;
@@ -173,6 +184,9 @@ impl Player {
 }
 
 pub struct Track { pub id: i64, pub title: Option<String>, pub lang: Option<String>, pub codec: Option<String>, pub selected: bool }
+
+/// RGBA bytes (alpha always 255), `width * height * 4` of them, row by row from the top.
+pub struct Thumbnail { pub time: f64, pub width: u32, pub height: u32, pub rgba: Vec<u8> }
 
 pub struct PlaybackState {
     pub file: Option<std::path::PathBuf>,
