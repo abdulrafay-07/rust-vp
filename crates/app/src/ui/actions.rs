@@ -22,11 +22,13 @@ pub enum Action {
     SelectAudio(Option<i64>),
     /// `None` = subtitles off.
     SelectSubtitle(Option<i64>),
-    PlayIndex(usize),
+    /// Row actions carry the path they were drawn for, so a list that changed in the same frame
+    /// (a drop, a file ending) cannot make them hit the wrong row.
+    PlayIndex { index: usize, path: PathBuf },
     Next,
     Prev,
-    RemoveAt(usize),
-    MoveItem { from: usize, to: usize },
+    RemoveAt { index: usize, path: PathBuf },
+    MoveItem { from: usize, to: usize, path: PathBuf },
     ClearPlaylist,
     /// Forget the recent files and every resume position.
     ClearHistory,
