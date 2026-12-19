@@ -15,11 +15,11 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use rust_vp_player::{Player, PlayerError, PlayerEvent, VOLUME_MAX, VOLUME_MIN};
+use rust_vp_player::{Player, PlayerError, PlayerEvent, Track, VOLUME_MAX, VOLUME_MIN};
 
 use crate::playlist::Playlist;
 use crate::settings::{self, Saver, Settings};
-use actions::{Action, VIDEO_EXTENSIONS};
+use actions::{Action, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, is_subtitle_file};
 
 /// Seconds a plain arrow key seeks; with Shift it is the long jump.
 const SEEK_STEP: f64 = 5.0;
@@ -44,6 +44,10 @@ pub struct App {
     /// The file that has finished loading (positions are only remembered for it).
     loaded_file: Option<String>,
     last_position_save: Instant,
+    /// Audio and subtitle tracks of the loaded file; refreshed when the player says they changed.
+    audio: Vec<Track>,
+    subtitles: Vec<Track>,
+    hardware: Option<String>,
 }
 
 /// How often the position of the playing file is remembered.
@@ -56,6 +60,8 @@ enum DialogKind {
     Open,
     /// Append to the playlist.
     Add,
+    /// Load a subtitle file for the playing video.
+    Subtitle,
 }
 
 impl App {
@@ -79,6 +85,9 @@ impl App {
             pending_resume: None,
             loaded_file: None,
             last_position_save: Instant::now(),
+            audio: Vec::new(),
+            subtitles: Vec::new(),
+            hardware: None,
             settings,
         };
         app.playlist.set_shuffle(app.settings.shuffle);
@@ -155,10 +164,15 @@ impl App {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let picked = rfd::FileDialog::new()
-                .add_filter("Video and audio", VIDEO_EXTENSIONS)
-                .add_filter("All files", &["*"])
-                .pick_files();
+            let dialog = match kind {
+                DialogKind::Subtitle => rfd::FileDialog::new().add_filter("Subtitles", SUBTITLE_EXTENSIONS),
+                DialogKind::Open | DialogKind::Add => rfd::FileDialog::new().add_filter("Video and audio", VIDEO_EXTENSIONS),
+            }
+            .add_filter("All files", &["*"]);
+            let picked = match kind {
+                DialogKind::Subtitle => dialog.pick_file().map(|f| vec![f]),
+                DialogKind::Open | DialogKind::Add => dialog.pick_files(),
+            };
             // The receiver may be gone if the app is closing; nothing to do then.
             let _ = tx.send((kind, picked));
             ctx.request_repaint();
@@ -174,6 +188,7 @@ impl App {
                 picked.filter(|files| !files.is_empty()).map(|files| match kind {
                     DialogKind::Open => Action::OpenFiles(files),
                     DialogKind::Add => Action::AddFiles(files),
+                    DialogKind::Subtitle => files.into_iter().next().map_or(Action::SubtitleDialog, Action::LoadSubtitle),
                 })
             }
             Err(TryRecvError::Empty) => None,
@@ -188,9 +203,12 @@ impl App {
     fn input_actions(ctx: &egui::Context) -> Vec<Action> {
         let mut out = Vec::new();
         ctx.input(|i| {
-            let dropped: Vec<PathBuf> = i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect();
-            if !dropped.is_empty() {
-                out.push(Action::OpenFiles(dropped));
+            let (subtitles, media): (Vec<PathBuf>, Vec<PathBuf>) =
+                i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).partition(|p| is_subtitle_file(p));
+            // A dropped subtitle file belongs to the video that is playing, not in the playlist.
+            out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitle));
+            if !media.is_empty() {
+                out.push(Action::OpenFiles(media));
             }
         });
         if ctx.egui_wants_keyboard_input() {
@@ -236,6 +254,7 @@ impl App {
                 }
                 return;
             }
+            Action::SubtitleDialog => return self.start_dialog(ctx, DialogKind::Subtitle),
             Action::OpenDialog => return self.start_dialog(ctx, DialogKind::Open),
             Action::AddDialog => return self.start_dialog(ctx, DialogKind::Add),
             Action::TogglePlaylistPanel => {
@@ -291,10 +310,26 @@ impl App {
         // Keys must not poke the player when nothing is loaded (the buttons are greyed out then).
         let loaded = player.state().file.is_some();
         match action {
+            Action::SelectAudio(id) if loaded => {
+                player.select_audio(id);
+                self.audio = player.audio_tracks();
+            }
+            Action::SelectSubtitle(id) if loaded => {
+                player.select_subtitle(id);
+                self.subtitles = player.subtitle_tracks();
+            }
+            Action::LoadSubtitle(path) if loaded => {
+                if let Err(error) = player.add_subtitle_file(&path) {
+                    self.notice = Some(error.to_string());
+                }
+            }
             Action::TogglePause if loaded => player.toggle_pause(),
             Action::Stop if loaded => player.stop(),
             Action::SeekTo(seconds) if loaded => player.seek_to(seconds),
             Action::SeekBy(delta) if loaded => player.seek_by(delta),
+            Action::SelectAudio(_) | Action::SelectSubtitle(_) | Action::LoadSubtitle(_) => {
+                self.notice = Some("Open a video first.".to_owned());
+            }
             Action::TogglePause | Action::Stop | Action::SeekTo(_) | Action::SeekBy(_) => {}
             Action::SetVolume(percent) => player.set_volume(percent.clamp(VOLUME_MIN, VOLUME_MAX)),
             Action::VolumeBy(delta) => {
@@ -333,9 +368,13 @@ impl eframe::App for App {
                     PlayerEvent::Error(text) => self.notice = Some(text),
                     PlayerEvent::FileLoaded => file_loaded = true,
                     PlayerEvent::EndOfFile => file_ended = true,
-                    PlayerEvent::TracksChanged => {}
+                    PlayerEvent::TracksChanged => {
+                        self.audio = player.audio_tracks();
+                        self.subtitles = player.subtitle_tracks();
+                    }
                 }
             }
+            self.hardware = player.hardware_decoder();
         }
         if file_loaded {
             self.notice = None;
@@ -394,6 +433,9 @@ impl eframe::App for App {
                         repeat: self.playlist.repeat(),
                         panel_open: self.show_playlist,
                         recent: &self.settings.recent,
+                        audio: &self.audio,
+                        subtitles: &self.subtitles,
+                        hardware: self.hardware.as_deref(),
                     };
                     pending.extend(controls::show(ui, state.as_ref(), &mut self.controls, &info));
                 });

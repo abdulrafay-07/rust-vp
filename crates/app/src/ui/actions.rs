@@ -12,6 +12,14 @@ pub enum Action {
     OpenFiles(Vec<PathBuf>),
     /// Append files to the playlist (plays the first one if nothing is playing).
     AddFiles(Vec<PathBuf>),
+    /// Pick a subtitle file in the system dialog and show it.
+    SubtitleDialog,
+    /// Show this subtitle file (loaded from disk).
+    LoadSubtitle(PathBuf),
+    /// `None` = automatic.
+    SelectAudio(Option<i64>),
+    /// `None` = subtitles off.
+    SelectSubtitle(Option<i64>),
     PlayIndex(usize),
     Next,
     Prev,
@@ -38,6 +46,30 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
     "3gp", "mp3", "flac", "ogg", "wav", "m4a", "opus",
 ];
 
+/// File extensions of subtitle files (also used to tell a dropped subtitle from a dropped video).
+pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "vtt", "sup"];
+
+pub fn is_subtitle_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| SUBTITLE_EXTENSIONS.iter().any(|s| s.eq_ignore_ascii_case(e)))
+}
+
+/// Menu text for a track: `"eng - Commentary"`, `"eng"`, `"Commentary"`, or `"Track 3"`.
+pub fn track_label(track: &rust_vp_player::Track) -> String {
+    let lang = track.lang.as_deref().filter(|l| !l.is_empty());
+    let title = track.title.as_deref().filter(|t| !t.is_empty());
+    let name = match (lang, title) {
+        (Some(l), Some(t)) => format!("{l} - {t}"),
+        (Some(x), None) | (None, Some(x)) => x.to_owned(),
+        (None, None) => format!("Track {}", track.id),
+    };
+    match track.codec.as_deref().filter(|c| !c.is_empty()) {
+        Some(codec) => format!("{}: {name} ({codec})", track.id),
+        None => format!("{}: {name}", track.id),
+    }
+}
+
 /// Where a position fraction (0..=1) lands in a file of `duration` seconds.
 /// `duration == 0.0` means unknown (player contract), which gives 0.
 pub fn fraction_to_seconds(fraction: f32, duration: f64) -> f64 {
@@ -60,7 +92,35 @@ pub fn seek_commit(preview: Option<f32>, pointer_down: bool, duration: f64) -> (
 
 #[cfg(test)]
 mod tests {
-    use super::{fraction_to_seconds, seek_commit};
+    use super::{fraction_to_seconds, is_subtitle_file, seek_commit, track_label};
+    use rust_vp_player::Track;
+    use std::path::Path;
+
+    fn track(id: i64, lang: Option<&str>, title: Option<&str>, codec: Option<&str>) -> Track {
+        Track {
+            id,
+            title: title.map(str::to_owned),
+            lang: lang.map(str::to_owned),
+            codec: codec.map(str::to_owned),
+            selected: false,
+        }
+    }
+
+    #[test]
+    fn track_labels_use_what_the_file_knows() {
+        assert_eq!(track_label(&track(2, Some("eng"), Some("Commentary"), Some("aac"))), "2: eng - Commentary (aac)");
+        assert_eq!(track_label(&track(1, Some("fra"), None, None)), "1: fra");
+        assert_eq!(track_label(&track(3, None, Some("Director"), None)), "3: Director");
+        assert_eq!(track_label(&track(4, Some(""), Some(""), Some("")), ), "4: Track 4");
+    }
+
+    #[test]
+    fn subtitle_files_are_recognised_by_extension_in_any_case() {
+        assert!(is_subtitle_file(Path::new("movie.SRT")));
+        assert!(is_subtitle_file(Path::new("a b/movie.en.ass")));
+        assert!(!is_subtitle_file(Path::new("movie.mkv")));
+        assert!(!is_subtitle_file(Path::new("srt")));
+    }
 
     #[test]
     fn dragging_previews_without_seeking() {

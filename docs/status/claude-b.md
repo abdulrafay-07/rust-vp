@@ -2,6 +2,10 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (M2, B side, step 3: track and subtitle menus)
+**Done (branch `b/m2-tracks`, PR opens after #29 merges: it builds on the settings branch):** Audio and Subtitles menus in the controls bar on A's merged API (#25): a tick on the track playing, "Automatic" for audio, "Off" for subtitles, "Load subtitle file..." (system dialog on its own thread); a subtitle file dropped on the window is loaded for the playing video instead of entering the playlist; a small "GPU decoding" / "CPU decoding" label (hover for the decoder name, from `hardware_decoder()`); lists refresh on `TracksChanged`. Minimum window width raised to 1000 px so the controls row never clips. Menu text: `{id}: {lang} - {title} ({codec})` with fallbacks. 4 new unit tests (labels, subtitle extensions).
+**Waiting for:** Windows test with a file that has several audio tracks and subtitles (an .mkv) and an external .srt.
+
 ## 2026-12-19 — Claude B (M2, B side, step 2: settings, resume, recent files)
 **Done (PR):** `settings/` (JSON in `%APPDATA%\rust-vp\settings.json`; elsewhere `$XDG_CONFIG_HOME` / `~/.config`): volume, mute, shuffle, repeat, recent files (10) and where each file was left off (100). Loading never fails (missing/damaged/silly file gives the defaults); saving runs on its own thread and is merged to the newest version, written via a temp file, and flushed on exit. **Resume:** position remembered every 5 s once a file has loaded; files under 10 s in or within 10 s of the end are forgotten; a finished file is forgotten; opening a file seeks to where it was left. "Recent" menu in the controls bar. New dependencies: `serde`, `serde_json` (tier 2).
 **Also:** reviewed and merged A's #25 (tracks API) after A fixed the one clippy error (issue #27; the proposal there to let B push purely mechanical compile/lint fixes to A's branches is still open).
