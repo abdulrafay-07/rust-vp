@@ -24,6 +24,30 @@ use actions::{Action, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, is_subtitle_file};
 /// Seconds a plain arrow key seeks; with Shift it is the long jump.
 const SEEK_STEP: f64 = 5.0;
 const SEEK_STEP_LONG: f64 = 30.0;
+/// Is Shift held right now? egui only hears about Shift when it is pressed while OUR window has
+/// the keyboard focus. Files dragged in from Explorer are dropped with Shift pressed while Explorer
+/// had the focus, so on Windows the key state is asked directly.
+fn shift_held(egui_knows: bool) -> bool {
+    egui_knows || os_shift_down()
+}
+
+#[cfg(windows)]
+fn os_shift_down() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetAsyncKeyState(virtual_key: i32) -> i16;
+    }
+    const VK_SHIFT: i32 = 0x10;
+    // SAFETY: a plain query of the keyboard state with a valid virtual-key code; no pointers, no
+    // state of ours is touched. The most significant bit (a negative value) means "down now".
+    unsafe { GetAsyncKeyState(VK_SHIFT) < 0 }
+}
+
+#[cfg(not(windows))]
+fn os_shift_down() -> bool {
+    false
+}
+
 /// "Previous" restarts the playing file when it is further in than this many seconds.
 const PREVIOUS_RESTARTS_AFTER: f64 = 3.0;
 /// Percent per volume key press.
@@ -59,6 +83,9 @@ pub struct App {
     audio_auto: bool,
     /// A subtitle file dropped together with a video: loaded once that video has loaded.
     pending_subtitle: Option<PathBuf>,
+    /// Files just dropped on the window while a playlist exists: waiting for "add or replace?".
+    /// (the files, a subtitle file dropped with them).
+    pending_drop: Option<(Vec<PathBuf>, Option<PathBuf>)>,
     /// The last file ended and the playlist had nothing after it: nothing is playing any more,
     /// even though libmpv keeps the last picture (`keep-open`). Adding files then starts them.
     finished: bool,
@@ -112,6 +139,7 @@ impl App {
             audio_auto: true,
             pending_subtitle: None,
             finished: false,
+            pending_drop: None,
             settings,
         };
         app.playlist.set_shuffle(app.settings.shuffle);
@@ -258,8 +286,8 @@ impl App {
                 out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitle));
             } else {
                 // Holding Shift while dropping adds to the playlist instead of replacing it.
-                out.push(if i.modifiers.shift { Action::AddFiles(media) } else { Action::OpenFiles(media) });
-                out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitleAfterOpen));
+                let subtitle = subtitles.into_iter().next();
+                out.push(Action::Dropped { files: media, subtitle, shift: shift_held(i.modifiers.shift) });
             }
         });
         if ctx.egui_wants_keyboard_input() {
@@ -314,8 +342,34 @@ impl App {
                 return;
             }
             Action::SubtitleDialog => return self.start_dialog(ctx, DialogKind::Subtitle),
-            Action::LoadSubtitleAfterOpen(path) => {
-                self.pending_subtitle = Some(path);
+            Action::Dropped { files, subtitle, shift } => {
+                if self.playlist.is_empty() {
+                    self.apply(ctx, Action::OpenFiles(files));
+                    self.pending_subtitle = subtitle;
+                } else if shift {
+                    self.apply(ctx, Action::AddFiles(files));
+                } else {
+                    // Something is in the playlist: do not guess, ask. The subtitle waits with the
+                    // files, so cancelling forgets both.
+                    self.pending_drop = Some((files, subtitle));
+                }
+                return;
+            }
+            Action::DropAdd => {
+                if let Some((files, _)) = self.pending_drop.take() {
+                    self.apply(ctx, Action::AddFiles(files));
+                }
+                return;
+            }
+            Action::DropReplace => {
+                if let Some((files, subtitle)) = self.pending_drop.take() {
+                    self.apply(ctx, Action::OpenFiles(files));
+                    self.pending_subtitle = subtitle;
+                }
+                return;
+            }
+            Action::DropCancel => {
+                self.pending_drop = None;
                 return;
             }
             Action::OpenDialog => return self.start_dialog(ctx, DialogKind::Open),
@@ -372,8 +426,25 @@ impl App {
                 return self.play_selected(path);
             }
             Action::RemoveAt { index, path } => {
-                if self.playlist.items().get(index) == Some(&path) {
-                    self.playlist.remove(index);
+                if self.playlist.items().get(index) != Some(&path) {
+                    return;
+                }
+                // Removing the entry that is playing means "I don't want this one": move on to the
+                // next entry now, or stop if nothing follows. (If it had already ended, leave alone.)
+                let playing_it = self.playlist.current_index() == Some(index)
+                    && !self.finished
+                    && self.player.as_ref().is_ok_and(|p| p.state().file.is_some());
+                self.playlist.remove(index);
+                if playing_it {
+                    match self.playlist.next() {
+                        Some(next) => self.play(&next, false),
+                        None => {
+                            self.remember_position(true);
+                            if let Ok(player) = &mut self.player {
+                                player.stop();
+                            }
+                        }
+                    }
                 }
                 return;
             }
@@ -462,7 +533,10 @@ impl App {
             | Action::ToggleShuffle
             | Action::CycleRepeat
             | Action::TogglePlaylistPanel
-            | Action::LoadSubtitleAfterOpen(_)
+            | Action::Dropped { .. }
+            | Action::DropAdd
+            | Action::DropReplace
+            | Action::DropCancel
             | Action::ToggleFullscreen
             | Action::ExitFullscreen => {}
         }
@@ -576,6 +650,22 @@ impl eframe::App for App {
             });
         }
 
+        if let Some((files, _)) = &self.pending_drop {
+            egui::Panel::top("drop").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{} dropped:", if files.len() == 1 { "1 file".to_owned() } else { format!("{} files", files.len()) }));
+                    if ui.button("Add to playlist").clicked() {
+                        pending.push(Action::DropAdd);
+                    }
+                    if ui.button("Replace playlist").clicked() {
+                        pending.push(Action::DropReplace);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        pending.push(Action::DropCancel);
+                    }
+                });
+            });
+        }
         if !Self::is_fullscreen(&ctx) {
             egui::Panel::bottom("controls")
                 .resizable(false)
