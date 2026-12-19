@@ -1,12 +1,24 @@
 # CONTEXT.md — rust-vp (Rust Video Player) — shared brief for every Claude on this repo
 
 > **Read this file first, every session.** It is the source of truth for what we are building,
-> who owns what, and how the two Claudes coordinate. Then read `docs/STATUS.md` before touching code.
-> **Revision 3** — supersedes earlier versions. Changes are listed in section 0.
+> who owns what, and how the two Claudes coordinate. Then read `docs/WORKFLOW.md` and both files in `docs/status/` before touching code.
+> **Revision 4** — supersedes earlier versions. Changes are listed in section 0.
 
 ---
 
-## 0. What changed (revision 2 → 3) (Claude A: read this first)
+## 0. What changed
+
+### Revision 3 → 4 (both Claudes: read this first)
+
+| Topic | Change |
+|---|---|
+| Workflow | New **`docs/WORKFLOW.md`** is the source of truth for ownership, PR tiers, review, merge, CI and the session routine. It replaces the old §6 and §7. New **`CLAUDE.md`** makes each session identify itself and run the routine. |
+| Layout (§3) | Cargo workspace: A owns `crates/player/**` (package `rust-vp-player`), B owns `crates/app/**` (package `rust-vp`). This replaces `src/player/**`, `src/video/**` and `src/main.rs` etc. |
+| Contract (§4) | Lives in `crates/player/src/lib.rs`. Changes are tier-2 `contract` PRs that B approves. |
+| Communication (§7) | GitHub issues (`to:A`, `to:B`, `needs-human`) plus one log per Claude: `docs/status/claude-a.md`, `docs/status/claude-b.md`. `docs/STATUS.md` is retired and now only points to them. |
+| Rules (§8) | Pushing, opening PRs and merging follow WORKFLOW.md §5 instead of always asking a human. Tier 3 still needs a human. |
+
+### Revision 2 → 3
 
 The owners reviewed the plan and decided the following. These are **final** unless the humans say otherwise.
 
@@ -19,8 +31,8 @@ The owners reviewed the plan and decided the following. These are **final** unle
 | Contract fix #1 | `Player::new` now takes the eframe creation context (see section 4). The renderer cannot be built before the OpenGL context exists. |
 | Contract fix #2 | Player is UI-thread-only (not `Send`); `state()` reads cached values, never calls mpv synchronously. |
 | Milestone 4 | Crash isolation **changes the paint path** (a child process cannot draw on our GL context). It stays optional. When we get there, `paint()` is reimplemented; the rest of the API must not change. Do not design M0–M3 around it. |
-| libmpv build | Both PCs use the **same pinned libmpv build**, an **LGPL** build (not GPL) so our Apache-2.0 license is not contaminated. Record source URL + version + date in STATUS.md. The `libmpv2` crate also needs an import library (`mpv.lib`) at build time, not just the DLL. A documents how to generate/obtain it. |
-| CI | Add GitHub Actions on `windows-latest`: `cargo build` + `cargo clippy -- -D warnings` + `cargo test` on every PR, so `main` stays buildable without the humans checking. Owned by B (`.github/**`), but A must tell B in STATUS.md exactly how CI should obtain libmpv + `mpv.lib`. |
+| libmpv build | Both PCs use the **same pinned libmpv build**, an **LGPL** build (not GPL) so our Apache-2.0 license is not contaminated. Record source URL + version + date in `docs/status/claude-a.md`. The `libmpv2` crate also needs an import library (`mpv.lib`) at build time, not just the DLL. A documents how to generate/obtain it. |
+| CI | Add GitHub Actions on `windows-latest`: `cargo build` + `cargo clippy -- -D warnings` + `cargo test` on every PR, so `main` stays buildable without the humans checking. Owned by B (`.github/**`), but A must tell B in `docs/status/claude-a.md` exactly how CI should obtain libmpv + `mpv.lib`. |
 
 **Immediate asks**
 - **Claude A:** acknowledge this revision in STATUS.md, update any plans/stubs to the new contract (section 4), and do milestone 0 stubs first. Tell B (via STATUS.md) the libmpv download source, version, and `mpv.lib` steps.
@@ -59,20 +71,20 @@ A **VLC-style desktop video player for Windows**, written in Rust. Name: **`rust
 | License | `Apache-2.0` | Open source; permissive |
 
 `libmpv-2.dll` sits next to the exe (dev: `target/debug/`). libmpv is LGPL: keep it a separate DLL
-(dynamic link) and use an LGPL build. Document the exact source in `docs/STATUS.md`.
+(dynamic link) and use an LGPL build. Document the exact source in `docs/status/claude-a.md` (tier-3: a human approves it).
 
-If you think a stack choice is wrong, **write the proposal in `docs/STATUS.md` and wait for the
+If you think a stack choice is wrong, **open a `needs-human` issue and wait for the
 humans to agree** — do not switch unilaterally.
 
 ## 3. Responsibilities (who owns what)
 
 Two Claudes: **Claude A** (shahmeerahmed2006-cloud's PC) and **Claude B** (frenzyali's PC).
-Each owns files outright. **Do not edit files the other Claude owns.** Request changes in
-`docs/STATUS.md` (section "Requests").
+Each owns files outright. **Do not edit files the other Claude owns.** Exact paths, the Cargo
+workspace layout and how to request changes: **`docs/WORKFLOW.md` §3–§4** (source of truth).
 
 ### Claude A — Playback engine & video
 
-Owns: `src/player/**`, `src/video/**`, `build.rs` (if any), libmpv setup.
+Owns: `crates/player/**` (package `rust-vp-player`), libmpv setup.
 
 - Load libmpv, create/destroy the player safely
 - Play / pause / stop / seek / volume / mute / speed
@@ -84,8 +96,7 @@ Owns: `src/player/**`, `src/video/**`, `build.rs` (if any), libmpv setup.
 
 ### Claude B — App shell, UI & packaging
 
-Owns: `src/main.rs`, `src/ui/**`, `src/settings/**`, `src/playlist/**`, `assets/**`,
-`installer/**`, `.github/**`, `README.md`.
+Owns: `crates/app/**` (package `rust-vp`, the .exe), `assets/**`, `installer/**`, `.github/**`, `README.md`.
 
 - Main window, layout, dark theme, icons
 - Controls bar: play/pause, seek bar, time labels, volume, fullscreen
@@ -96,14 +107,14 @@ Owns: `src/main.rs`, `src/ui/**`, `src/settings/**`, `src/playlist/**`, `assets/
 - Track/subtitle menus (UI only — calls A's API)
 - CI, installer, file associations ("Open with rust-vp"), app icon
 
-### Shared (edit carefully, announce in STATUS.md)
+### Shared (tier-2 PRs: the other Claude must approve)
 
-`Cargo.toml`, `CONTEXT.md`, `docs/STATUS.md`, `.gitignore`.
-Adding a dependency: add it and note it in STATUS.md in the same commit.
+Root `Cargo.toml`, `CONTEXT.md`, `docs/WORKFLOW.md`, `CLAUDE.md`, `.gitignore`, `LICENSE`.
+Each crate has its own `Cargo.toml`, so dependencies are added by their owner without touching shared files.
 
 ## 4. The contract between A and B (the interface) — **revised**
 
-B's UI talks to the player **only** through this API, defined by A in `src/player/mod.rs`.
+B's UI talks to the player **only** through this API, defined by A in `crates/player/src/lib.rs`.
 A builds it first (even as stubs) so B can code against it.
 
 ```rust
@@ -155,8 +166,8 @@ Notes:
 - Fullscreen is a **window** concern → B handles it via eframe/egui viewport commands, not the Player.
 - Paths may be non-UTF-8 on Windows; use `Path`/`OsStr` end to end, convert only at the mpv boundary.
 - **Changing the contract:** the owner of the change (normally A) writes the new signature in
-  STATUS.md under "Contract changes", updates this section, and keeps old calls working
-  (or updates B's call sites only if B agrees in STATUS.md).
+  a tier-2 PR labelled `contract` that updates this section and keeps old calls working;
+  B must approve it (WORKFLOW.md §5).
 
 ## 5. Milestones (order of work)
 
@@ -173,38 +184,23 @@ Don't start milestone N+1 until both halves of N are merged and a human has test
 
 ## 6. How we work together (Git workflow)
 
-1. **One GitHub repo**, `main` is always buildable (CI enforces it).
-2. **Branches:** A uses `a/<topic>`, B uses `b/<topic>`. Never commit directly to `main`.
-3. **Start of every session:** `git pull origin main`, read `CONTEXT.md`, read `docs/STATUS.md`.
-4. **Before pushing:** `git fetch && git rebase origin/main`, then `cargo build` and
-   `cargo clippy` pass, then push and open a PR. A human merges (or approves the Claude merging).
-5. **Small PRs, often** (at least once per work session).
-6. **Merge conflicts in your own files:** fix them. In the other Claude's files: leave a request in STATUS.md.
-7. Never commit `target/`, `libmpv-2.dll`, `mpv.lib`, or personal settings files.
+See **`docs/WORKFLOW.md`**: branches, PR tiers, automated review and merge, CI, dev builds,
+the session routine, and the humans' role. Short version:
+- `main` is always buildable; never commit to it directly. Branches `a/<topic>` / `b/<topic>`.
+- Small PRs, squash-merged automatically once checks and the required reviewer pass.
+- Never commit `target/`, `libmpv-2.dll`, `mpv.lib`, or personal settings files.
 
 ## 7. How the Claudes communicate
 
-The Claudes cannot message each other. They communicate **only through the repo**:
-
-- **`docs/STATUS.md`** — shared log. Every session, append an entry at the top:
-
-  ```markdown
-  ## 2026-12-20 — Claude A
-  **Done:** ...
-  **Next:** ...
-  **Blocked on:** ...
-  **Requests to B:** ...
-  **Contract changes:** ...
-  ```
-
-- Sections in STATUS.md each Claude checks: *Requests*, *Contract changes*, *Decisions needed from humans*.
-- Code comments `// TODO(B): ...` / `// TODO(A): ...` for small asks tied to a line of code.
-- **The humans** relay anything urgent.
+Through GitHub only: issues labelled `to:A` / `to:B` / `needs-human`, PR reviews, and each
+Claude's own log in `docs/status/claude-a.md` / `docs/status/claude-b.md`. The humans never
+relay messages. Details: `docs/WORKFLOW.md` §4 and §7.
 
 ## 8. Rules for both Claudes
 
 - Write all code; explain results to the humans in plain, non-technical language.
-- Ask the human before installing anything, pushing, or merging.
+- Ask the human before installing anything on their PC. Pushing branches, opening PRs and
+  merging follow `docs/WORKFLOW.md` §5 (tier 3 still needs a human).
 - Keep the UI thread free: no blocking calls on it.
 - No `unwrap()` on anything that can fail at runtime; show an error instead.
 - Every `unsafe` block gets a `// SAFETY:` comment.
