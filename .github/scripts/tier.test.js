@@ -28,6 +28,13 @@ test('pub change in any player file is tier 2, private change is tier 1', () => 
   assert.equal(classify({ files: [pub], author: A, branch: 'a/x' }).tier, 2);
   assert.equal(classify({ files: [priv], author: A, branch: 'a/x' }).tier, 1);
 });
+test('a player file without a patch (huge diff) is tier 2', () => {
+  assert.equal(classify({ files: [{ filename: 'crates/player/src/video/mod.rs' }], author: A, branch: 'a/x' }).tier, 2);
+});
+test('build scripts and toolchain files are tier 2', () => {
+  for (const p of ['crates/app/build.rs', '.cargo/config.toml', 'rust-toolchain.toml'])
+    assert.equal(classify({ files: [f(p)], author: B, branch: 'b/x' }).tier, 2, p);
+});
 test('LICENSE and unknown authors are tier 3', () => {
   assert.equal(classify({ files: [f('LICENSE')], author: B, branch: 'b/x' }).tier, 3);
   assert.equal(classify({ files: [f('README.md')], author: 'mallory', branch: 'b/x' }).tier, 3);

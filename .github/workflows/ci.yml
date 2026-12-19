@@ -21,13 +21,19 @@ jobs:
       - name: Release build for the dev artifact (a debug egui app is far too slow to test with)
         if: github.ref == 'refs/heads/main'
         run: cargo build --release --locked -p rust-vp
-      - name: Package dev build
+      - name: Package dev build (app + pinned libmpv + license texts)
         if: github.ref == 'refs/heads/main'
         shell: bash
         run: |
           mkdir dist
           cp target/release/rust-vp.exe dist/
-          # TODO(A): copy libmpv-2.dll + libmpv LGPL text + source link into dist/.
+          # libmpv: the build both humans approved (docs/status/claude-a.md), verified by SHA-256.
+          # This release link disappears in about a month: replace with our own mirror once published.
+          curl -fsSL -o libmpv.7z "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-12-19-af46702b05/mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z"
+          echo "af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3  libmpv.7z" | sha256sum -c -
+          7z e libmpv.7z libmpv-2.dll -r -odist -y
+          test -f dist/libmpv-2.dll
+          cp assets/licenses/*.txt dist/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.ref == 'refs/heads/main'
         with:

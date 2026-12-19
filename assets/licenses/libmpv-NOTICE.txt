@@ -1,0 +1,11 @@
+rust-vp ships an unmodified libmpv (libmpv-2.dll), loaded at run time. It is not part of rust-vp's own
+code (Apache-2.0) and is distributed under the GNU Lesser General Public License v3 or later
+(see LGPL-3.0.txt, which incorporates GPL-3.0.txt).
+
+  Build:   mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z
+  Origin:  https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-12-19-af46702b05
+  SHA-256: af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3
+  mpv source: https://github.com/mpv-player/mpv  (commit af46702b0, v0.42.0-289-gaf46702b0)
+  Build recipe (FFmpeg and other components with their licenses): https://github.com/zhongfly/mpv-winbuild
+
+You may replace libmpv-2.dll with your own build of libmpv that has the same client API (2.x).
