@@ -5,12 +5,16 @@
 //! [`PlayerError::LibMpvMissing`] instead of a crash at program start, and the build needs no
 //! import library.
 //!
-//! The function signatures below are copied from mpv's `client.h` (client API 2.x). Only what the
-//! player uses today is declared here; the rest of the API (properties, events, the OpenGL render
-//! context) is added in the pull requests that need it.
+//! The function signatures, structs and numbers below are copied from mpv's `client.h`,
+//! `render.h` and `render_gl.h` (client API 2.x). Only what the player uses is declared.
+//!
+//! Everything here is meant for the UI thread. libmpv itself is thread-safe, but the two
+//! callbacks below (`wake_callback`) may run on any thread, so they only ask egui to repaint.
 
-use std::ffi::{CStr, CString, c_char, c_int, c_ulong};
+use std::ffi::{CStr, CString, c_char, c_int, c_ulong, c_void};
 use std::path::{Path, PathBuf};
+use std::ptr;
+use std::sync::Arc;
 
 use libloading::Library;
 
@@ -44,11 +48,116 @@ const OPTIONAL_OPTIONS: &[(&str, &str)] = &[
     ("ytdl", "no"), // never start youtube-dl or yt-dlp
 ];
 
+// `mpv_format` values.
+const FORMAT_STRING: c_int = 1;
+const FORMAT_FLAG: c_int = 3;
+const FORMAT_INT64: c_int = 4;
+const FORMAT_DOUBLE: c_int = 5;
+
+// `mpv_event_id` values.
+const EVENT_NONE: c_int = 0;
+const EVENT_SHUTDOWN: c_int = 1;
+const EVENT_COMMAND_REPLY: c_int = 5;
+const EVENT_END_FILE: c_int = 7;
+const EVENT_FILE_LOADED: c_int = 8;
+const EVENT_PROPERTY_CHANGE: c_int = 22;
+
+/// `mpv_end_file_reason`: the file played to its end.
+pub(crate) const END_FILE_REASON_EOF: c_int = 0;
+/// `mpv_end_file_reason`: playback failed.
+pub(crate) const END_FILE_REASON_ERROR: c_int = 4;
+
+// `mpv_render_param_type` values.
+const RENDER_PARAM_API_TYPE: c_int = 1;
+const RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
+const RENDER_PARAM_OPENGL_FBO: c_int = 3;
+const RENDER_PARAM_FLIP_Y: c_int = 4;
+const RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
+
+/// `MPV_RENDER_UPDATE_FRAME`: a new video frame is ready to be drawn.
+const RENDER_UPDATE_FRAME: u64 = 1;
+
+/// Properties we follow. Their values fill `Player::state()`; libmpv sends the current value
+/// once when we start observing, then every change.
+const OBSERVED: &[(&str, c_int)] = &[
+    ("time-pos", FORMAT_DOUBLE),
+    ("duration", FORMAT_DOUBLE),
+    ("pause", FORMAT_FLAG),
+    ("volume", FORMAT_DOUBLE),
+    ("mute", FORMAT_FLAG),
+    ("speed", FORMAT_DOUBLE),
+    ("path", FORMAT_STRING),
+    ("dwidth", FORMAT_INT64),
+    ("dheight", FORMAT_INT64),
+    ("eof-reached", FORMAT_FLAG),
+];
+
 /// mpv's opaque handle (`mpv_handle`).
 #[repr(C)]
 pub(crate) struct MpvHandle {
     _private: [u8; 0],
 }
+
+/// mpv's opaque render context (`mpv_render_context`).
+#[repr(C)]
+pub(crate) struct RenderContextHandle {
+    _private: [u8; 0],
+}
+
+/// `mpv_event`.
+#[repr(C)]
+struct RawEvent {
+    event_id: c_int,
+    error: c_int,
+    reply_userdata: u64,
+    data: *mut c_void,
+}
+
+/// `mpv_event_property`.
+#[repr(C)]
+struct RawEventProperty {
+    name: *const c_char,
+    format: c_int,
+    data: *mut c_void,
+}
+
+/// The first two fields of `mpv_event_end_file` (the rest is not needed).
+#[repr(C)]
+struct RawEndFile {
+    reason: c_int,
+    error: c_int,
+}
+
+/// `mpv_render_param`: a type tag and a pointer to its value.
+// The fields are only written here and read by libmpv, which the compiler cannot see.
+#[allow(dead_code)]
+#[repr(C)]
+struct RenderParam {
+    kind: c_int,
+    data: *mut c_void,
+}
+
+/// `mpv_opengl_init_params`.
+// Only written here, read by libmpv (see `RenderParam`).
+#[allow(dead_code)]
+#[repr(C)]
+struct OpenGlInitParams {
+    get_proc_address: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void>,
+    get_proc_address_ctx: *mut c_void,
+}
+
+/// `mpv_opengl_fbo`.
+// Only written here, read by libmpv (see `RenderParam`).
+#[allow(dead_code)]
+#[repr(C)]
+struct OpenGlFbo {
+    fbo: c_int,
+    w: c_int,
+    h: c_int,
+    internal_format: c_int,
+}
+
+type CallbackFn = Option<unsafe extern "C" fn(*mut c_void)>;
 
 type ClientApiVersionFn = unsafe extern "C" fn() -> c_ulong;
 type ErrorStringFn = unsafe extern "C" fn(c_int) -> *const c_char;
@@ -56,6 +165,22 @@ type CreateFn = unsafe extern "C" fn() -> *mut MpvHandle;
 type InitializeFn = unsafe extern "C" fn(*mut MpvHandle) -> c_int;
 type TerminateDestroyFn = unsafe extern "C" fn(*mut MpvHandle);
 type SetOptionStringFn = unsafe extern "C" fn(*mut MpvHandle, *const c_char, *const c_char) -> c_int;
+type CommandAsyncFn = unsafe extern "C" fn(*mut MpvHandle, u64, *const *const c_char) -> c_int;
+type SetPropertyAsyncFn =
+    unsafe extern "C" fn(*mut MpvHandle, u64, *const c_char, c_int, *mut c_void) -> c_int;
+type ObservePropertyFn = unsafe extern "C" fn(*mut MpvHandle, u64, *const c_char, c_int) -> c_int;
+type WaitEventFn = unsafe extern "C" fn(*mut MpvHandle, f64) -> *mut RawEvent;
+type SetWakeupCallbackFn = unsafe extern "C" fn(*mut MpvHandle, CallbackFn, *mut c_void);
+type RenderContextCreateFn =
+    unsafe extern "C" fn(*mut *mut RenderContextHandle, *mut MpvHandle, *mut RenderParam) -> c_int;
+type RenderSetUpdateCallbackFn =
+    unsafe extern "C" fn(*mut RenderContextHandle, CallbackFn, *mut c_void);
+type RenderUpdateFn = unsafe extern "C" fn(*mut RenderContextHandle) -> u64;
+type RenderRenderFn = unsafe extern "C" fn(*mut RenderContextHandle, *mut RenderParam) -> c_int;
+type RenderFreeFn = unsafe extern "C" fn(*mut RenderContextHandle);
+
+/// How libmpv asks us for OpenGL functions (eframe's `get_proc_address`).
+pub(crate) type GlLoaderFn = dyn Fn(&CStr) -> *const c_void + Send + Sync;
 
 /// The functions we call, plus the library that keeps them valid.
 struct Api {
@@ -65,13 +190,23 @@ struct Api {
     initialize: InitializeFn,
     terminate_destroy: TerminateDestroyFn,
     set_option_string: SetOptionStringFn,
+    command_async: CommandAsyncFn,
+    set_property_async: SetPropertyAsyncFn,
+    observe_property: ObservePropertyFn,
+    wait_event: WaitEventFn,
+    set_wakeup_callback: SetWakeupCallbackFn,
+    render_context_create: RenderContextCreateFn,
+    render_set_update_callback: RenderSetUpdateCallbackFn,
+    render_update: RenderUpdateFn,
+    render_render: RenderRenderFn,
+    render_free: RenderFreeFn,
     // Keeps the DLL loaded for as long as the function pointers above can be called. It is the
     // last field so it is dropped last.
     _lib: Library,
 }
 
 /// Looks up one function in `lib`. `T` must be the function pointer type that matches the C
-/// signature of `name` in `client.h`.
+/// signature of `name` in the libmpv headers.
 fn symbol<T: Copy>(lib: &Library, name: &str) -> Result<T, PlayerError> {
     // SAFETY: every call site picks `T` to match the C signature of `name` in client.h. The copied
     // pointer is only called while `lib` stays loaded, which `Api::_lib` guarantees. libloading
@@ -101,15 +236,53 @@ impl Api {
             initialize: symbol(&lib, "mpv_initialize")?,
             terminate_destroy: symbol(&lib, "mpv_terminate_destroy")?,
             set_option_string: symbol(&lib, "mpv_set_option_string")?,
+            command_async: symbol(&lib, "mpv_command_async")?,
+            set_property_async: symbol(&lib, "mpv_set_property_async")?,
+            observe_property: symbol(&lib, "mpv_observe_property")?,
+            wait_event: symbol(&lib, "mpv_wait_event")?,
+            set_wakeup_callback: symbol(&lib, "mpv_set_wakeup_callback")?,
+            render_context_create: symbol(&lib, "mpv_render_context_create")?,
+            render_set_update_callback: symbol(&lib, "mpv_render_context_set_update_callback")?,
+            render_update: symbol(&lib, "mpv_render_context_update")?,
+            render_render: symbol(&lib, "mpv_render_context_render")?,
+            render_free: symbol(&lib, "mpv_render_context_free")?,
             _lib: lib,
         })
     }
+}
+
+/// A property's value as libmpv reported it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Value {
+    /// The property is unavailable (for example, no file is loaded).
+    None,
+    Flag(bool),
+    Int(i64),
+    Double(f64),
+    Text(String),
+}
+
+/// The events the player cares about, copied out of libmpv's memory.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Event {
+    /// A file finished loading.
+    FileLoaded,
+    /// A file ended; `reason` is one of the `END_FILE_REASON_*` values.
+    EndFile { reason: c_int, error: c_int },
+    /// The answer to a command sent with [`Mpv::command_async`].
+    CommandReply { userdata: u64, error: c_int },
+    /// An observed property changed.
+    Property { name: String, value: Value },
+    /// libmpv is shutting down.
+    Shutdown,
 }
 
 /// An initialised libmpv instance. The raw handle makes it neither `Send` nor `Sync`.
 pub(crate) struct Mpv {
     api: Api,
     handle: *mut MpvHandle,
+    /// The boxed egui context the wake-up callback uses; freed after the handle is destroyed.
+    wake: *mut egui::Context,
 }
 
 /// Where libmpv is expected: next to the running program.
@@ -128,9 +301,29 @@ fn c_string(text: &str) -> Result<CString, PlayerError> {
         .map_err(|_| PlayerError::Mpv(format!("text for libmpv contains a NUL byte: {text:?}")))
 }
 
+/// Called by libmpv, from any thread, when an event or a new video frame is waiting. It only asks
+/// egui to repaint, which is safe from any thread; the real work happens on the UI thread.
+unsafe extern "C" fn wake_callback(data: *mut c_void) {
+    // SAFETY: `data` is the boxed `egui::Context` made in `Mpv::new` or
+    // `Mpv::create_render_context`. It is freed only after libmpv can no longer call us.
+    let ctx = unsafe { &*(data as *const egui::Context) };
+    ctx.request_repaint();
+}
+
+/// Hands OpenGL function addresses to libmpv.
+struct GlLoader(Arc<GlLoaderFn>);
+
+unsafe extern "C" fn get_proc_address_trampoline(ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    // SAFETY: `ctx` is the `GlLoader` boxed in `create_render_context`, alive as long as the render
+    // context; `name` is a NUL-terminated string that libmpv keeps valid for the call.
+    let (loader, name) = unsafe { (&*(ctx as *const GlLoader), CStr::from_ptr(name)) };
+    (loader.0)(name).cast_mut()
+}
+
 impl Mpv {
-    /// Loads libmpv from `dll`, creates an instance and starts it with our options.
-    pub(crate) fn new(dll: &Path) -> Result<Self, PlayerError> {
+    /// Loads libmpv from `dll`, creates an instance and starts it with our options. `repaint` is
+    /// asked to repaint whenever libmpv has news, so the UI can drain events in `poll_events`.
+    pub(crate) fn new(dll: &Path, repaint: &egui::Context) -> Result<Self, PlayerError> {
         let api = Api::load(dll)?;
 
         // SAFETY: a plain call into the loaded library, no arguments.
@@ -149,7 +342,11 @@ impl Mpv {
             return Err(PlayerError::Mpv("libmpv could not create a player".to_owned()));
         }
         // From here on, dropping `mpv` destroys the handle, whatever fails next.
-        let mpv = Self { api, handle };
+        let mut mpv = Self {
+            api,
+            handle,
+            wake: ptr::null_mut(),
+        };
 
         for (name, value) in REQUIRED_OPTIONS {
             mpv.set_option(name, value)?;
@@ -162,6 +359,16 @@ impl Mpv {
         // SAFETY: `handle` is a live handle from mpv_create that has not been initialised yet.
         let rc = unsafe { (mpv.api.initialize)(mpv.handle) };
         mpv.check(rc)?;
+
+        let wake = Box::into_raw(Box::new(repaint.clone()));
+        mpv.wake = wake;
+        // SAFETY: the handle is live; `wake` stays allocated until `Mpv::drop` has destroyed the
+        // handle, after which libmpv cannot call `wake_callback` any more.
+        unsafe { (mpv.api.set_wakeup_callback)(mpv.handle, Some(wake_callback), wake.cast()) };
+
+        for (name, format) in OBSERVED {
+            mpv.observe(name, *format)?;
+        }
         Ok(mpv)
     }
 
@@ -174,26 +381,307 @@ impl Mpv {
         self.check(rc)
     }
 
-    /// Turns a negative mpv return code into an error with mpv's own description.
-    fn check(&self, rc: c_int) -> Result<(), PlayerError> {
-        if rc >= 0 {
-            return Ok(());
+    /// Starts following a property; changes arrive as [`Event::Property`].
+    fn observe(&self, name: &str, format: c_int) -> Result<(), PlayerError> {
+        let name = c_string(name)?;
+        // SAFETY: `handle` is live and initialised; the name is NUL-terminated and copied by mpv.
+        let rc = unsafe { (self.api.observe_property)(self.handle, 0, name.as_ptr(), format) };
+        self.check(rc)
+    }
+
+    /// Sends a command without waiting. The answer arrives as [`Event::CommandReply`] carrying
+    /// `userdata`. Returns an error only if the command could not even be queued.
+    pub(crate) fn command_async(&self, userdata: u64, args: &[&str]) -> Result<(), PlayerError> {
+        let mut owned = Vec::with_capacity(args.len());
+        for arg in args {
+            owned.push(c_string(arg)?);
         }
+        let mut pointers: Vec<*const c_char> = owned.iter().map(|arg| arg.as_ptr()).collect();
+        pointers.push(ptr::null());
+        // SAFETY: `handle` is live; `pointers` is a NULL-terminated array of NUL-terminated strings
+        // that stay alive until the call returns, and mpv copies them before it returns.
+        let rc = unsafe { (self.api.command_async)(self.handle, userdata, pointers.as_ptr()) };
+        self.check(rc)
+    }
+
+    /// Sets a yes/no property without waiting.
+    pub(crate) fn set_flag(&self, name: &str, value: bool) -> Result<(), PlayerError> {
+        let name = c_string(name)?;
+        let mut data = c_int::from(value);
+        // SAFETY: `handle` is live; the name is NUL-terminated; for MPV_FORMAT_FLAG `data` points
+        // to an int, which mpv copies before the call returns.
+        let rc = unsafe {
+            (self.api.set_property_async)(
+                self.handle,
+                0,
+                name.as_ptr(),
+                FORMAT_FLAG,
+                (&raw mut data).cast(),
+            )
+        };
+        self.check(rc)
+    }
+
+    /// Sets a number property without waiting.
+    pub(crate) fn set_double(&self, name: &str, value: f64) -> Result<(), PlayerError> {
+        let name = c_string(name)?;
+        let mut data = value;
+        // SAFETY: as in `set_flag`, with MPV_FORMAT_DOUBLE and a pointer to a double.
+        let rc = unsafe {
+            (self.api.set_property_async)(
+                self.handle,
+                0,
+                name.as_ptr(),
+                FORMAT_DOUBLE,
+                (&raw mut data).cast(),
+            )
+        };
+        self.check(rc)
+    }
+
+    /// The next event the player cares about, or `None` when the queue is empty. Never waits.
+    pub(crate) fn next_event(&self) -> Option<Event> {
+        loop {
+            // SAFETY: `handle` is live; with a timeout of 0 this never blocks. The returned struct
+            // is never NULL and stays valid until the next wait_event call, so everything we need
+            // is copied out of it before the loop goes round again.
+            let raw = unsafe { &*(self.api.wait_event)(self.handle, 0.0) };
+            match raw.event_id {
+                EVENT_NONE => return None,
+                EVENT_SHUTDOWN => return Some(Event::Shutdown),
+                EVENT_FILE_LOADED => return Some(Event::FileLoaded),
+                EVENT_COMMAND_REPLY => {
+                    return Some(Event::CommandReply {
+                        userdata: raw.reply_userdata,
+                        error: raw.error,
+                    });
+                }
+                EVENT_END_FILE => {
+                    let (reason, error) = if raw.data.is_null() {
+                        (END_FILE_REASON_EOF, 0)
+                    } else {
+                        // SAFETY: for END_FILE, `data` points to an mpv_event_end_file.
+                        let end = unsafe { &*(raw.data as *const RawEndFile) };
+                        (end.reason, end.error)
+                    };
+                    return Some(Event::EndFile { reason, error });
+                }
+                EVENT_PROPERTY_CHANGE => {
+                    // SAFETY: `raw` is a PROPERTY_CHANGE event, valid until the next wait_event.
+                    if let Some(event) = unsafe { property_event(raw) } {
+                        return Some(event);
+                    }
+                }
+                // Events we do not use (log messages, ticks, seeks, ...): look at the next one.
+                _ => {}
+            }
+        }
+    }
+
+    /// mpv's own description of an error code.
+    pub(crate) fn error_text(&self, rc: c_int) -> String {
         // SAFETY: mpv_error_string accepts any code and returns a static string.
         let text = unsafe { (self.api.error_string)(rc) };
         if text.is_null() {
-            return Err(PlayerError::Mpv(format!("libmpv error {rc}")));
+            return format!("libmpv error {rc}");
         }
         // SAFETY: `text` is non-null and points to a static NUL-terminated string.
         let text = unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned();
-        Err(PlayerError::Mpv(format!("{text} (libmpv error {rc})")))
+        format!("{text} (libmpv error {rc})")
     }
+
+    /// Turns a negative mpv return code into an error with mpv's own description.
+    fn check(&self, rc: c_int) -> Result<(), PlayerError> {
+        if rc >= 0 {
+            Ok(())
+        } else {
+            Err(PlayerError::Mpv(self.error_text(rc)))
+        }
+    }
+
+    /// Creates the OpenGL render context that lets libmpv draw into a texture we own. Call it
+    /// with eframe's GL context current (that is the case inside the app-creation closure).
+    ///
+    /// The returned context must be dropped **before** this `Mpv`.
+    pub(crate) fn create_render_context(
+        &self,
+        loader: Arc<GlLoaderFn>,
+        repaint: egui::Context,
+    ) -> Result<RenderContext, PlayerError> {
+        let loader = Box::new(GlLoader(loader));
+        let mut init = OpenGlInitParams {
+            get_proc_address: Some(get_proc_address_trampoline),
+            get_proc_address_ctx: (&raw const *loader).cast_mut().cast(),
+        };
+        let api_type: &CStr = c"opengl";
+        let mut params = [
+            RenderParam {
+                kind: RENDER_PARAM_API_TYPE,
+                data: api_type.as_ptr().cast_mut().cast(),
+            },
+            RenderParam {
+                kind: RENDER_PARAM_OPENGL_INIT_PARAMS,
+                data: (&raw mut init).cast(),
+            },
+            RenderParam {
+                kind: 0,
+                data: ptr::null_mut(),
+            },
+        ];
+        let mut context: *mut RenderContextHandle = ptr::null_mut();
+        // SAFETY: `handle` is live and initialised with vo=libmpv; `params` is a list ending with
+        // an invalid entry; `api_type`, `init` and `loader` outlive the call (and `loader` outlives
+        // the render context, which owns it).
+        let rc = unsafe {
+            (self.api.render_context_create)(&raw mut context, self.handle, params.as_mut_ptr())
+        };
+        self.check(rc)?;
+        if context.is_null() {
+            return Err(PlayerError::Mpv("libmpv returned no render context".to_owned()));
+        }
+
+        let repaint = Box::into_raw(Box::new(repaint));
+        // SAFETY: `context` is live; `repaint` stays allocated until `RenderContext::drop` has
+        // freed the context, after which libmpv cannot call `wake_callback` any more.
+        unsafe { (self.api.render_set_update_callback)(context, Some(wake_callback), repaint.cast()) };
+        Ok(RenderContext {
+            handle: context,
+            update: self.api.render_update,
+            render: self.api.render_render,
+            free: self.api.render_free,
+            repaint,
+            _loader: loader,
+        })
+    }
+}
+
+/// Reads one PROPERTY_CHANGE event.
+///
+/// # Safety
+/// `raw` must be a `MPV_EVENT_PROPERTY_CHANGE` event that is still valid (that is, no later
+/// `mpv_wait_event` call has happened).
+unsafe fn property_event(raw: &RawEvent) -> Option<Event> {
+    if raw.data.is_null() {
+        return None;
+    }
+    // SAFETY: for PROPERTY_CHANGE, `data` points to an mpv_event_property.
+    let property = unsafe { &*(raw.data as *const RawEventProperty) };
+    if property.name.is_null() {
+        return None;
+    }
+    // SAFETY: `name` is non-null and NUL-terminated.
+    let name = unsafe { CStr::from_ptr(property.name) }.to_string_lossy().into_owned();
+    let value = if property.data.is_null() {
+        Value::None
+    } else {
+        // SAFETY (each read below): `data` points to a value of the format named in `format`.
+        match property.format {
+            FORMAT_FLAG => Value::Flag(unsafe { *(property.data as *const c_int) } != 0),
+            FORMAT_INT64 => Value::Int(unsafe { *(property.data as *const i64) }),
+            FORMAT_DOUBLE => Value::Double(unsafe { *(property.data as *const f64) }),
+            FORMAT_STRING => {
+                let text = unsafe { *(property.data as *const *const c_char) };
+                if text.is_null() {
+                    Value::None
+                } else {
+                    // SAFETY: a non-null string from mpv is NUL-terminated.
+                    Value::Text(unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned())
+                }
+            }
+            _ => Value::None,
+        }
+    };
+    Some(Event::Property { name, value })
 }
 
 impl Drop for Mpv {
     fn drop(&mut self) {
         // SAFETY: `handle` came from mpv_create and is destroyed exactly once, here.
         unsafe { (self.api.terminate_destroy)(self.handle) };
+        if !self.wake.is_null() {
+            // SAFETY: made by Box::into_raw in `new`; libmpv cannot call the wake-up callback any
+            // more now that the handle is destroyed.
+            drop(unsafe { Box::from_raw(self.wake) });
+        }
+    }
+}
+
+/// libmpv's OpenGL render context: draws video frames into a framebuffer we give it.
+pub(crate) struct RenderContext {
+    handle: *mut RenderContextHandle,
+    update: RenderUpdateFn,
+    render: RenderRenderFn,
+    free: RenderFreeFn,
+    /// The boxed egui context the update callback uses; freed after the context is freed.
+    repaint: *mut egui::Context,
+    /// Kept alive because libmpv may ask for OpenGL functions through it.
+    _loader: Box<GlLoader>,
+}
+
+// SAFETY: a `RenderContext` is created on the UI thread and only ever used there (egui runs paint
+// callbacks on the thread that owns the GL context). The impls are needed because egui's paint
+// callback closure must be `Send + Sync`, even though it only holds a `Weak` to this value.
+unsafe impl Send for RenderContext {}
+// SAFETY: see the `Send` impl above.
+unsafe impl Sync for RenderContext {}
+
+impl RenderContext {
+    /// Asks libmpv whether a new video frame is ready. Call it once per paint; it also tells
+    /// libmpv that the previous frame was taken.
+    pub(crate) fn frame_ready(&self) -> bool {
+        // SAFETY: `handle` is a live render context, used on its own thread.
+        let flags = unsafe { (self.update)(self.handle) };
+        flags & RENDER_UPDATE_FRAME != 0
+    }
+
+    /// Draws the current frame into the framebuffer `fbo` (an OpenGL framebuffer object id) of the
+    /// given size. The GL context must be current. `internal_format` is the OpenGL internal format
+    /// of its colour texture.
+    pub(crate) fn render(&self, fbo: c_int, width: c_int, height: c_int, internal_format: c_int) {
+        let mut target = OpenGlFbo {
+            fbo,
+            w: width,
+            h: height,
+            internal_format,
+        };
+        // Our framebuffer is a texture that is blitted as it is, so draw the picture upside down
+        // in mpv's terms (OpenGL's origin is at the bottom left).
+        let mut flip_y: c_int = 1;
+        // Never make the UI thread wait for the frame's display time.
+        let mut block: c_int = 0;
+        let mut params = [
+            RenderParam {
+                kind: RENDER_PARAM_OPENGL_FBO,
+                data: (&raw mut target).cast(),
+            },
+            RenderParam {
+                kind: RENDER_PARAM_FLIP_Y,
+                data: (&raw mut flip_y).cast(),
+            },
+            RenderParam {
+                kind: RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                data: (&raw mut block).cast(),
+            },
+            RenderParam {
+                kind: 0,
+                data: ptr::null_mut(),
+            },
+        ];
+        // SAFETY: `handle` is live and used on its own thread with the GL context current;
+        // `params` ends with an invalid entry and points at values that outlive the call.
+        // The return code is ignored on purpose: a failed frame is simply not drawn.
+        let _ = unsafe { (self.render)(self.handle, params.as_mut_ptr()) };
+    }
+}
+
+impl Drop for RenderContext {
+    fn drop(&mut self) {
+        // SAFETY: `handle` came from mpv_render_context_create and is freed exactly once, here,
+        // before the mpv handle is destroyed (see the field order of `Player`).
+        unsafe { (self.free)(self.handle) };
+        // SAFETY: made by Box::into_raw in `create_render_context`; libmpv cannot call the update
+        // callback any more now that the context is freed.
+        drop(unsafe { Box::from_raw(self.repaint) });
     }
 }
 
@@ -203,7 +691,8 @@ mod tests {
 
     #[test]
     fn a_missing_dll_is_reported_as_libmpv_missing() {
-        let err = Mpv::new(Path::new("no-such-folder").join(DLL_NAME).as_path()).err();
+        let dll = Path::new("no-such-folder").join(DLL_NAME);
+        let err = Mpv::new(&dll, &egui::Context::default()).err();
         assert_eq!(err, Some(PlayerError::LibMpvMissing));
     }
 
@@ -211,7 +700,7 @@ mod tests {
     fn a_file_that_is_not_a_dll_is_an_error_not_a_crash() {
         let fake = std::env::temp_dir().join(format!("rust-vp-fake-{}.dll", std::process::id()));
         std::fs::write(&fake, b"this is not a dll").expect("write the fake dll");
-        let err = Mpv::new(&fake).err();
+        let err = Mpv::new(&fake, &egui::Context::default()).err();
         std::fs::remove_file(&fake).expect("remove the fake dll");
         assert!(matches!(err, Some(PlayerError::Mpv(_))), "got {err:?}");
     }
@@ -233,9 +722,23 @@ mod tests {
     /// Needs the real DLL: set `RUST_VP_TEST_LIBMPV` to its full path and run with `--ignored`.
     #[test]
     #[ignore = "needs libmpv-2.dll; set RUST_VP_TEST_LIBMPV to its path"]
-    fn the_real_libmpv_starts_and_stops() {
+    fn the_real_libmpv_starts_reports_properties_and_stops() {
         let dll = std::env::var_os("RUST_VP_TEST_LIBMPV").expect("RUST_VP_TEST_LIBMPV is set");
-        let mpv = Mpv::new(Path::new(&dll)).expect("libmpv starts");
+        let mpv = Mpv::new(Path::new(&dll), &egui::Context::default()).expect("libmpv starts");
+        // libmpv sends the current value of every observed property once, right after start.
+        let mut seen = Vec::new();
+        for _ in 0..200 {
+            while let Some(event) = mpv.next_event() {
+                if let Event::Property { name, .. } = event {
+                    seen.push(name);
+                }
+            }
+            if seen.iter().any(|name| name == "volume") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(seen.iter().any(|name| name == "volume"), "properties seen: {seen:?}");
         drop(mpv);
     }
 }
