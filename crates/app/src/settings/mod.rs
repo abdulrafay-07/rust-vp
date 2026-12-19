@@ -24,7 +24,6 @@ fn edge_margin(duration: f64) -> f64 {
     (duration * 0.05).clamp(1.0, 10.0)
 }
 
-/// The keys this version knows. Anything else in the file (written by a newer version) is kept.
 /// Whether two file paths name the same file for resume purposes. Windows ignores capitalisation
 /// in file names (`C:\Videos\A.mkv` is `c:\videos\a.mkv`), so there it is ignored here too.
 fn same_path(a: &str, b: &str) -> bool {
@@ -35,6 +34,7 @@ fn same_path_with(a: &str, b: &str, ignore_case: bool) -> bool {
     if ignore_case { a.to_lowercase() == b.to_lowercase() } else { a == b }
 }
 
+/// The keys this version knows. Anything else in the file (written by a newer version) is kept.
 const KNOWN_KEYS: &[&str] = &["volume", "muted", "shuffle", "repeat", "recent", "resume", "window"];
 
 /// Where one file was left off.
