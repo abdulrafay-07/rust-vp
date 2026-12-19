@@ -25,13 +25,43 @@ fn edge_margin(duration: f64) -> f64 {
 }
 
 /// The keys this version knows. Anything else in the file (written by a newer version) is kept.
-const KNOWN_KEYS: &[&str] = &["volume", "muted", "shuffle", "repeat", "recent", "resume"];
+const KNOWN_KEYS: &[&str] = &["volume", "muted", "shuffle", "repeat", "recent", "resume", "window"];
 
 /// Where one file was left off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResumeEntry {
     pub path: String,
     pub seconds: f64,
+}
+
+/// Where the window was (in points; `scale` is the pixels-per-point at that time).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindowState {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default = "one")]
+    pub scale: f32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl WindowState {
+    /// Numbers a window can really have (a damaged or hand-edited file can hold anything).
+    pub fn is_sane(&self) -> bool {
+        let finite = [self.x, self.y, self.width, self.height, self.scale].iter().all(|v| v.is_finite());
+        finite
+            && (200.0..=20000.0).contains(&self.width)
+            && (150.0..=20000.0).contains(&self.height)
+            && (-30000.0..=30000.0).contains(&self.x)
+            && (-30000.0..=30000.0).contains(&self.y)
+            && (0.25..=8.0).contains(&self.scale)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +74,8 @@ pub struct Settings {
     pub recent: Vec<String>,
     /// Most recently updated first.
     pub resume: Vec<ResumeEntry>,
+    /// Where the window was last time.
+    pub window: Option<WindowState>,
     /// Keys from a newer version of the app, written back unchanged.
     extra: Map<String, Value>,
 }
@@ -57,6 +89,7 @@ impl Default for Settings {
             repeat: Repeat::Off,
             recent: Vec::new(),
             resume: Vec::new(),
+            window: None,
             extra: Map::new(),
         }
     }
@@ -86,6 +119,10 @@ impl Settings {
                 .and_then(Value::as_array)
                 .map(|items| items.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect())
                 .unwrap_or_default(),
+            window: object
+                .get("window")
+                .and_then(|v| serde_json::from_value::<WindowState>(v.clone()).ok())
+                .filter(WindowState::is_sane),
             extra: object.iter().filter(|(k, _)| !KNOWN_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(),
         };
         settings.sanitize();
@@ -100,6 +137,10 @@ impl Settings {
         object.insert("repeat".into(), serde_json::to_value(self.repeat).unwrap_or(Value::Null));
         object.insert("recent".into(), self.recent.iter().cloned().map(Value::from).collect());
         object.insert("resume".into(), serde_json::to_value(&self.resume).unwrap_or(Value::Null));
+        match &self.window {
+            Some(window) => object.insert("window".into(), serde_json::to_value(window).unwrap_or(Value::Null)),
+            None => object.remove("window"),
+        };
         Value::Object(object)
     }
 
@@ -499,6 +540,23 @@ mod tests {
         }
         drop(saver);
         assert_eq!(load(&file).settings.volume, 30.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_window_survives_a_save_and_load_and_a_bad_one_is_dropped() {
+        let dir = temp_dir("window");
+        let file = dir.join("settings.json");
+        let window = WindowState { x: 120.0, y: 80.0, width: 1100.0, height: 650.0, scale: 1.25, maximized: true };
+        save(&file, &Settings { window: Some(window.clone()), ..Settings::default() }).expect("save works");
+        assert_eq!(load(&file).settings.window, Some(window));
+        let file = write(&dir, br#"{"volume": 50, "window": {"x": 0, "y": 0, "width": 99999999, "height": 600}}"#);
+        let loaded = load(&file);
+        assert_eq!(loaded.settings.window, None, "a silly window is ignored, the rest is kept");
+        assert_eq!(loaded.settings.volume, 50.0);
+        let file = write(&dir, br#"{"window": {"x": 10, "y": 20, "width": 800, "height": 600}}"#);
+        let w = load(&file).settings.window.expect("scale and maximized have defaults");
+        assert_eq!((w.scale, w.maximized), (1.0, false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
