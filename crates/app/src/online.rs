@@ -69,7 +69,14 @@ pub struct Hit {
 }
 
 fn agent() -> ureq::Agent {
+    agent_with(true)
+}
+
+/// `status_as_error`: whether a 4xx/5xx answer is an error before its body can be read (the download
+/// wants to read it, to say why SubDL refused).
+fn agent_with(status_as_error: bool) -> ureq::Agent {
     ureq::Agent::config_builder()
+        .http_status_as_error(status_as_error)
         .timeout_global(Some(Duration::from_secs(30)))
         // Redirects are never followed blindly: the app's key must not travel to another host, and a
         // download may only be sent on to SubDL's own addresses (see `download`).
@@ -108,49 +115,35 @@ fn short(text: &str) -> String {
     text.chars().take(160).collect()
 }
 
-/// Searches for subtitles for a video, by its file name, in one language (a SubDL code such as `EN`).
-/// If SubDL cannot match the file name, it is searched by the title (and year, season and episode)
-/// found in the name, with the language written in lower and then in upper case.
+/// Searches for subtitles for a video, by its file name, in one language (a SubDL code such as `EN`,
+/// sent in lower case as in SubDL's v2 examples). If SubDL cannot match the file name, one more
+/// search is made by the title (and year, season and episode) found in the name. Every request counts
+/// against the app's shared daily search limit, so there are never more than two.
 pub fn search(key: &str, file_name: &str, language: &str) -> Result<Vec<Hit>, String> {
-    let lower = language.to_lowercase();
-    let upper = language.to_uppercase();
-    let mut notes: Vec<String> = Vec::new();
-    let mut attempt = |url: &str, query: &[(&str, &str)], what: &str| -> Result<Vec<Hit>, String> {
-        let body = get_body(key, url, query)?;
-        let hits = parse_hits(&body)?;
-        notes.push(format!("{what}: {}", describe(&body)));
-        Ok(hits)
-    };
-    let hits = attempt(SEARCH_URL, &[("filename", file_name), ("languages", &lower), ("subs_per_page", "30")], "by file name")?;
+    let language = language.to_lowercase();
+    let body = get_body(key, SEARCH_URL, &[("filename", file_name), ("languages", &language), ("subs_per_page", "30")])?;
+    let hits = parse_hits(&body)?;
     if !hits.is_empty() {
         return Ok(hits);
     }
-    if let Some(guess) = guess_title(file_name) {
-        let year = guess.year.map(|y| y.to_string());
-        let season = guess.episode.map(|(season, _)| season.to_string());
-        let episode = guess.episode.map(|(_, episode)| episode.to_string());
-        for (languages, what) in [(&lower, "by title, lower case"), (&upper, "by title, upper case")] {
-            let mut query: Vec<(&str, &str)> = vec![("film_name", &guess.title), ("languages", languages), ("subs_per_page", "30")];
-            if let Some(year) = &year {
-                query.push(("year", year));
-            }
-            if let (Some(season), Some(episode)) = (&season, &episode) {
-                query.extend([("type", "tv"), ("season", season), ("episode", episode)]);
-            }
-            let hits = attempt(SUBTITLES_URL, &query, what)?;
-            if !hits.is_empty() {
-                return Ok(hits);
-            }
-        }
+    let Some(guess) = guess_title(file_name) else { return Ok(hits) };
+    let year = guess.year.map(|y| y.to_string());
+    let season = guess.episode.map(|(season, _)| season.to_string());
+    let episode = guess.episode.map(|(_, episode)| episode.to_string());
+    // `unpack=0`: without it every hit lists all files inside its zip, which can be huge for packs.
+    let mut query: Vec<(&str, &str)> = vec![("film_name", &guess.title), ("languages", &language), ("subs_per_page", "30"), ("unpack", "0")];
+    if let Some(year) = &year {
+        query.push(("year", year));
     }
-    // Nothing found: say what SubDL answered (no key or personal data in it), so that a wrong guess
-    // about its reply shows up instead of hiding behind "not found".
-    Err(format!("No subtitles found. SubDL answered: {}", notes.join(" | ").chars().take(700).collect::<String>()))
+    if let (Some(season), Some(episode)) = (&season, &episode) {
+        query.extend([("type", "tv"), ("season", season), ("episode", episode)]);
+    }
+    parse_hits(&get_body(key, SUBTITLES_URL, &query)?)
 }
 
 /// One request to SubDL with the app's key; the reply text.
 fn get_body(key: &str, url: &str, query: &[(&str, &str)]) -> Result<String, String> {
-    let mut request = agent().get(url).header("Authorization", &format!("Bearer {key}"));
+    let mut request = agent().get(url).header("Authorization", &format!("Bearer {key}")).header("Accept", "application/json");
     for (name, value) in query {
         request = request.query(name, value);
     }
@@ -164,22 +157,6 @@ fn get_body(key: &str, url: &str, query: &[(&str, &str)]) -> Result<String, Stri
         .limit(MAX_REPLY_BYTES)
         .read_to_string()
         .map_err(|_| "SubDL sent an answer that could not be read.".to_owned())
-}
-
-/// A short, harmless description of a reply: its fields, how many subtitles it lists and what the
-/// first one looks like. Only for explaining an empty result.
-fn describe(body: &str) -> String {
-    let Ok(value) = serde_json::from_str::<Value>(body) else { return "not JSON".to_owned() };
-    let Some(object) = value.as_object() else { return "not an object".to_owned() };
-    let keys: Vec<&str> = object.keys().map(String::as_str).collect();
-    let list = object.get("subtitles").and_then(Value::as_array);
-    let first = list.and_then(|l| l.first()).map(|entry| {
-        let fields: Vec<&str> = entry.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
-        // Without the query part: SubDL puts the app's key there.
-        let link: String = entry.get("url").and_then(Value::as_str).and_then(|u| u.split(['?', '#']).next()).unwrap_or("-").chars().take(80).collect();
-        format!(" url={link} first[{}]", fields.join(","))
-    });
-    format!("fields [{}], {} subtitles{}", keys.join(","), list.map_or(0, Vec::len), first.unwrap_or_default())
 }
 
 /// What a video's file name says about it.
@@ -293,57 +270,95 @@ pub fn is_subdl_address(link: &str) -> bool {
     plain && (host == "subdl.com" || host.ends_with(".subdl.com"))
 }
 
+/// Printable ASCII only, cut short: for showing what a server answered without surprises.
+fn printable(bytes: &[u8], limit: usize) -> String {
+    bytes.iter().take(limit).map(|&b| if (0x20..0x7f).contains(&b) { b as char } else { '.' }).collect()
+}
+
 /// Downloads a subtitle (a zip file) and returns the subtitle inside: its extension (`srt`) and bytes.
-pub fn download(url: &str) -> Result<(String, Vec<u8>), String> {
+/// `want` is the season and episode of the video, if it is a series episode (see `extract_subtitle`).
+pub fn download(url: &str, want: Option<(u32, u32)>) -> Result<(String, Vec<u8>), String> {
     let mut url = download_url(url).ok_or_else(|| "That subtitle has no usable download link.".to_owned())?;
-    let agent = agent();
+    let agent = agent_with(false);
     let mut hops = 0;
     let mut reply = loop {
         let reply = agent.get(&url).call().map_err(|e| explain(&e))?;
-        if !reply.status().is_redirection() {
-            break reply;
+        if reply.status().is_redirection() {
+            // Followed only to SubDL's own addresses, a few times.
+            hops += 1;
+            let next = reply.headers().get("location").and_then(|v| v.to_str().ok()).filter(|l| is_subdl_address(l));
+            match next {
+                Some(next) if hops <= MAX_REDIRECTS => url = next.to_owned(),
+                _ => return Err("SubDL sent the download somewhere unexpected, so it was not fetched.".to_owned()),
+            }
+            continue;
         }
-        // Followed only to SubDL's own addresses, a few times.
-        hops += 1;
-        let next = reply.headers().get("location").and_then(|v| v.to_str().ok()).filter(|l| is_subdl_address(l));
-        match next {
-            Some(next) if hops <= MAX_REDIRECTS => url = next.to_owned(),
-            _ => return Err("SubDL sent the download somewhere unexpected, so it was not fetched.".to_owned()),
-        }
+        break reply;
     };
+    let status = reply.status();
+    let token = reply
+        .headers()
+        .get("x-download-token")
+        .and_then(|v| v.to_str().ok())
+        .map(|t| printable(t.as_bytes(), 40));
     let bytes = reply
         .body_mut()
         .with_config()
         .limit(MAX_ZIP_BYTES)
         .read_to_vec()
         .map_err(|_| "The subtitle download failed or was too large.".to_owned())?;
-    extract_subtitle(&bytes)
+    if !status.is_success() {
+        let token = token.map(|t| format!(", download token: {t}")).unwrap_or_default();
+        return Err(format!("SubDL refused the download (HTTP {}{token}). It said: {}", status.as_u16(), printable(&bytes, 120)));
+    }
+    if !bytes.starts_with(b"PK") {
+        return Err(format!("SubDL did not send a zip file. It sent: {}", printable(&bytes, 120)));
+    }
+    extract_subtitle(&bytes, want)
 }
 
-/// Takes the first subtitle file out of a zip (its extension and bytes). Nothing is written by this;
-/// names inside the zip are only looked at, never used as a path.
-pub fn extract_subtitle(zip_bytes: &[u8]) -> Result<(String, Vec<u8>), String> {
+/// Whether a file name inside a zip is for this season and episode (`S02E05`, `2x05`).
+fn name_has_episode(name: &str, season: u32, episode: u32) -> bool {
+    let name = name.to_lowercase();
+    [format!("s{season:02}e{episode:02}"), format!("s{season}e{episode}"), format!("{season}x{episode:02}")]
+        .iter()
+        .any(|tag| {
+            name.match_indices(tag.as_str()).any(|(at, _)| !name[at + tag.len()..].starts_with(|c: char| c.is_ascii_digit()))
+        })
+}
+
+/// Takes one subtitle file out of a zip (its extension and bytes). Nothing is written by this; names
+/// inside the zip are only looked at, never used as a path. If the zip holds several subtitle files
+/// (a season pack) and `want` is the season and episode of the video, the file for that episode is
+/// taken, and if there is none the answer is an error rather than a wrong episode. Without `want`
+/// the first subtitle file is taken.
+pub fn extract_subtitle(zip_bytes: &[u8], want: Option<(u32, u32)>) -> Result<(String, Vec<u8>), String> {
     let bad = || "The downloaded subtitle file is damaged.".to_owned();
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|_| bad())?;
+    let mut candidates: Vec<(usize, String)> = Vec::new();
     for index in 0..archive.len().min(MAX_ZIP_ENTRIES) {
         let Ok(file) = archive.by_index(index) else { continue };
-        if !file.is_file() {
-            continue;
-        }
         let Ok(name) = file.name().map(|n| n.into_owned()) else { continue };
-        let name_path = Path::new(&name);
-        if !is_subtitle_file(name_path) {
-            continue;
+        if file.is_file() && is_subtitle_file(Path::new(&name)) {
+            candidates.push((index, name));
         }
-        let extension = name_path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let mut data = Vec::new();
-        file.take(MAX_SUBTITLE_BYTES + 1).read_to_end(&mut data).map_err(|_| bad())?;
-        if data.len() as u64 > MAX_SUBTITLE_BYTES {
-            return Err("The subtitle file is too large.".to_owned());
-        }
-        return Ok((extension, data));
     }
-    Err("There is no subtitle file inside the download.".to_owned())
+    let chosen = match (want, candidates.len()) {
+        (_, 0) => return Err("There is no subtitle file inside the download.".to_owned()),
+        (Some((season, episode)), n) if n > 1 => candidates
+            .iter()
+            .find(|(_, name)| name_has_episode(name, season, episode))
+            .ok_or_else(|| format!("This download holds {n} subtitle files and none is for S{season:02}E{episode:02}."))?,
+        _ => &candidates[0],
+    };
+    let file = archive.by_index(chosen.0).map_err(|_| bad())?;
+    let extension = Path::new(&chosen.1).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut data = Vec::new();
+    file.take(MAX_SUBTITLE_BYTES + 1).read_to_end(&mut data).map_err(|_| bad())?;
+    if data.len() as u64 > MAX_SUBTITLE_BYTES {
+        return Err("The subtitle file is too large.".to_owned());
+    }
+    Ok((extension, data))
 }
 
 /// Where a downloaded subtitle goes: next to the video, `movie.<language>.srt`. A name that is taken
@@ -450,21 +465,11 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_or_odd_reply_is_described_without_trouble() {
-        assert_eq!(describe("not json"), "not JSON");
-        assert_eq!(describe("[]"), "not an object");
-        assert_eq!(describe(r#"{"status":true,"subtitles":[]}"#), "fields [status,subtitles], 0 subtitles");
-        let text = describe(r#"{"subtitles":[{"url":"/subtitle/1-2.zip","name":"x"}]}"#);
-        assert!(text.contains("1 subtitles") && text.contains("url=/subtitle/1-2.zip"), "{text}");
-    }
-
-    #[test]
     fn the_key_that_subdl_puts_in_links_never_survives() {
         let body = r#"{"subtitles":[{"release_name":"A","match_score":0.9,"url":"/subtitle/784331-1771259.zip?api_key=subdl_SECRET"}]}"#;
         let hits = parse_hits(body).expect("valid reply");
         assert_eq!(hits.len(), 1, "a link with a query part is still a usable link");
         assert_eq!(hits[0].url, "https://dl.subdl.com/subtitle/784331-1771259.zip");
-        assert!(!describe(body).contains("SECRET") && !describe(body).contains("api_key"));
         assert!(!format!("{hits:?}").contains("SECRET"));
     }
 
@@ -477,11 +482,28 @@ mod tests {
     #[test]
     fn it_takes_the_subtitle_out_of_a_zip() {
         let zip = zip_with(&[("readme.txt", b"hi"), ("Movie.2024.EN.SRT", b"1\n00:00:01,000 --> 00:00:02,000\nHello\n")]);
-        let (extension, data) = extract_subtitle(&zip).expect("a subtitle inside");
+        let (extension, data) = extract_subtitle(&zip, None).expect("a subtitle inside");
         assert_eq!(extension, "srt");
         assert!(data.starts_with(b"1\n"));
-        assert!(extract_subtitle(&zip_with(&[("a.txt", b"x")])).is_err());
-        assert!(extract_subtitle(b"not a zip").is_err());
+        assert!(extract_subtitle(&zip_with(&[("a.txt", b"x")]), None).is_err());
+        assert!(extract_subtitle(b"not a zip", None).is_err());
+    }
+
+    #[test]
+    fn a_season_pack_gives_the_right_episode_or_an_error() {
+        let pack = zip_with(&[("Show.S02E04.srt", b"four"), ("Show.S02E05.srt", b"five"), ("Show.S02E50.srt", b"fifty")]);
+        assert_eq!(extract_subtitle(&pack, Some((2, 5))).map(|(_, d)| d), Ok(b"five".to_vec()));
+        assert!(extract_subtitle(&pack, Some((2, 9))).is_err(), "no wrong episode");
+        assert_eq!(extract_subtitle(&pack, None).map(|(_, d)| d), Ok(b"four".to_vec()), "a film takes the first");
+        let single = zip_with(&[("whatever.srt", b"only")]);
+        assert_eq!(extract_subtitle(&single, Some((2, 5))).map(|(_, d)| d), Ok(b"only".to_vec()), "one file is taken as it is");
+        assert!(name_has_episode("show.2x05.ass", 2, 5) && !name_has_episode("show.s02e050.srt", 2, 5));
+    }
+
+    #[test]
+    fn what_a_server_said_is_shown_safely() {
+        assert_eq!(printable(b"{\"a\":1}\n\x00\xff", 100), "{\"a\":1}...");
+        assert_eq!(printable(&[b'x'; 500], 120).len(), 120);
     }
 
     #[test]
