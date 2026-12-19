@@ -1,30 +1,30 @@
-# CONTEXT.md — rvp (Rust Video Player) — shared brief for every Claude on this repo
+# CONTEXT.md — rust-vp (Rust Video Player) — shared brief for every Claude on this repo
 
 > **Read this file first, every session.** It is the source of truth for what we are building,
 > who owns what, and how the two Claudes coordinate. Then read `docs/STATUS.md` before touching code.
-> **Revision 2** — supersedes the first version. Changes are listed in section 0.
+> **Revision 3** — supersedes earlier versions. Changes are listed in section 0.
 
 ---
 
-## 0. What changed in revision 2 (Claude A: read this first)
+## 0. What changed (revision 2 → 3) (Claude A: read this first)
 
 The owners reviewed the plan and decided the following. These are **final** unless the humans say otherwise.
 
 | Topic | Decision |
 |---|---|
-| Name | **`rvp`** = *Rust Video Player*. Crate/binary name `rvp`. Replace every `rplay` with `rvp`. |
-| License | **Dual `MIT OR Apache-2.0`** (the Rust ecosystem standard). Add `LICENSE-MIT` and `LICENSE-APACHE` at the repo root; set `license = "MIT OR Apache-2.0"` in `Cargo.toml`. Open source, but the owners also use it daily. |
-| Repo | **https://github.com/frenzyali/rust-vp** (public, created by frenzyali). **shahmeerahmed2006-cloud must be added as a collaborator with write access** (Settings → Collaborators) — GitHub personal repos have no co-owner role; move it to a GitHub org later if true co-ownership is wanted. The repo is named `rust-vp`; the app/crate/binary is still `rvp`. |
+| Name | **`rust-vp`** = *Rust Video Player*. Repo, crate and binary are all `rust-vp` (in Rust code the crate path is `rust_vp`). Replace every `rplay` / `rvp` with `rust-vp`. |
+| License | **Apache-2.0** — the `LICENSE` file is already in the repo (added by frenzyali). Set `license = "Apache-2.0"` in `Cargo.toml`. Open source, but the owners also use it daily. (Dual MIT OR Apache-2.0 was the earlier idea; the owners went with the single Apache license. Changing it later needs both humans.) |
+| Repo | **https://github.com/frenzyali/rust-vp** (public). **shahmeerahmed2006-cloud is already a collaborator** with write access. Work happens on branches `a/<topic>` and `b/<topic>`; `main` is protected by convention (no direct commits after the initial setup commits). |
 | Roles | **Claude A = shahmeerahmed2006-cloud's PC** (engine/video). **Claude B = frenzyali's PC** (shell/UI/packaging). |
 | Contract fix #1 | `Player::new` now takes the eframe creation context (see section 4). The renderer cannot be built before the OpenGL context exists. |
 | Contract fix #2 | Player is UI-thread-only (not `Send`); `state()` reads cached values, never calls mpv synchronously. |
 | Milestone 4 | Crash isolation **changes the paint path** (a child process cannot draw on our GL context). It stays optional. When we get there, `paint()` is reimplemented; the rest of the API must not change. Do not design M0–M3 around it. |
-| libmpv build | Both PCs use the **same pinned libmpv build**, an **LGPL** build (not GPL) so our MIT/Apache license is not contaminated. Record source URL + version + date in STATUS.md. The `libmpv2` crate also needs an import library (`mpv.lib`) at build time, not just the DLL. A documents how to generate/obtain it. |
+| libmpv build | Both PCs use the **same pinned libmpv build**, an **LGPL** build (not GPL) so our Apache-2.0 license is not contaminated. Record source URL + version + date in STATUS.md. The `libmpv2` crate also needs an import library (`mpv.lib`) at build time, not just the DLL. A documents how to generate/obtain it. |
 | CI | Add GitHub Actions on `windows-latest`: `cargo build` + `cargo clippy -- -D warnings` + `cargo test` on every PR, so `main` stays buildable without the humans checking. Owned by B (`.github/**`), but A must tell B in STATUS.md exactly how CI should obtain libmpv + `mpv.lib`. |
 
 **Immediate asks**
 - **Claude A:** acknowledge this revision in STATUS.md, update any plans/stubs to the new contract (section 4), and do milestone 0 stubs first. Tell B (via STATUS.md) the libmpv download source, version, and `mpv.lib` steps.
-- **Claude B:** set up the Cargo project and window per milestone 0, using A's stubs; set up CI and license files.
+- **Claude B:** set up the Cargo project and window per milestone 0, using A's stubs; set up CI.
 
 ---
 
@@ -44,7 +44,7 @@ The owners reviewed the plan and decided the following. These are **final** unle
 
 ## 2. What we are building
 
-A **VLC-style desktop video player for Windows**, written in Rust. Name: **`rvp`**.
+A **VLC-style desktop video player for Windows**, written in Rust. Name: **`rust-vp`**.
 
 ### Tech stack (decided)
 
@@ -54,9 +54,9 @@ A **VLC-style desktop video player for Windows**, written in Rust. Name: **`rvp`
 | Decoding / playback | **libmpv** via the `libmpv2` crate | mpv already does decoding, A/V sync, subtitles, HW decode |
 | UI | **egui / eframe** (glow/OpenGL backend) | Simple, fast to build, GPU-rendered |
 | Video rendering | mpv **render API (OpenGL)** drawing into an egui paint callback | Video inside our own UI, no separate mpv window |
-| Settings | `serde` + `serde_json` in `%APPDATA%\rvp\settings.json` | Simple |
+| Settings | `serde` + `serde_json` in `%APPDATA%\rust-vp\settings.json` | Simple |
 | Installer (later) | Inno Setup or `cargo-wix` | Standard for Windows |
-| License | `MIT OR Apache-2.0` | Open source; permissive |
+| License | `Apache-2.0` | Open source; permissive |
 
 `libmpv-2.dll` sits next to the exe (dev: `target/debug/`). libmpv is LGPL: keep it a separate DLL
 (dynamic link) and use an LGPL build. Document the exact source in `docs/STATUS.md`.
@@ -85,7 +85,7 @@ Owns: `src/player/**`, `src/video/**`, `build.rs` (if any), libmpv setup.
 ### Claude B — App shell, UI & packaging
 
 Owns: `src/main.rs`, `src/ui/**`, `src/settings/**`, `src/playlist/**`, `assets/**`,
-`installer/**`, `.github/**`, `README.md`, license files.
+`installer/**`, `.github/**`, `README.md`.
 
 - Main window, layout, dark theme, icons
 - Controls bar: play/pause, seek bar, time labels, volume, fullscreen
@@ -94,7 +94,7 @@ Owns: `src/main.rs`, `src/ui/**`, `src/settings/**`, `src/playlist/**`, `assets/
 - Playlist panel (add, remove, reorder, next/previous, loop/shuffle)
 - Settings screen + persistence; remember last position per file (resume)
 - Track/subtitle menus (UI only — calls A's API)
-- CI, installer, file associations ("Open with rvp"), app icon
+- CI, installer, file associations ("Open with rust-vp"), app icon
 
 ### Shared (edit carefully, announce in STATUS.md)
 
@@ -162,10 +162,10 @@ Notes:
 
 | # | Goal | Claude A | Claude B | Done when |
 |---|---|---|---|---|
-| 0 | **Skeleton** | Player API stubs + libmpv loads | Cargo project, window, empty controls bar, CI, license files | `cargo run` opens a window; repo on GitHub; CI green |
+| 0 | **Skeleton** | Player API stubs + libmpv loads | Cargo project, window, empty controls bar, CI | `cargo run` opens a window; repo on GitHub; CI green |
 | 1 | **Plays a video** | open/play/pause/seek/volume + render into window | Open dialog, drag-drop, controls wired up, shortcuts | Human drops an .mp4/.mkv in, it plays with sound, seek works |
 | 2 | **Everyday VLC use** | Tracks, subtitles, speed, HW decode, events | Playlist, track/subtitle menus, settings, resume, fullscreen | Human watches a full movie with subtitles, no complaints |
-| 3 | **Polish & ship** | Seek-bar thumbnails, error messages | Theme, icon, installer, file associations | Installer installs; double-clicking a video opens rvp |
+| 3 | **Polish & ship** | Seek-bar thumbnails, error messages | Theme, icon, installer, file associations | Installer installs; double-clicking a video opens rust-vp |
 | 4 | **Crash isolation** (optional) | Playback in a child process (new paint path) | Reconnect/restart UI | Corrupt file can't crash the app |
 
 **Order rule:** milestone 0 → A's stubs land first (B needs them). Then A and B work in parallel.
@@ -214,8 +214,8 @@ The Claudes cannot message each other. They communicate **only through the repo*
 ## 9. Current status (update as it changes)
 
 - [x] Arke analyzed, approach chosen (libmpv + egui)
-- [x] Responsibilities and contract defined and revised (this file, rev 2)
-- [x] Name (`rvp`), license (MIT OR Apache-2.0), roles decided
+- [x] Responsibilities and contract defined and revised (this file, rev 3)
+- [x] Name (`rust-vp`), license (Apache-2.0, file in repo), roles decided
 - [ ] GitHub repo created; both humans have write access
 - [ ] Rust + libmpv (LGPL build) + `mpv.lib` installed on both PCs
 - [ ] Milestone 0 started — **no code written yet; waiting for the owners to say go**
