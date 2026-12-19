@@ -2,6 +2,11 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (milestone 3 start, B side: fullscreen controls and mouse)
+**Context:** Human B's ideas after M2: (1) fullscreen should show the controls on hover like VLC; (2) fetch subtitles from the internet (design question, see issue); (3) publish the libmpv backup release (Human B: "you have our right for it"); also folder drop and case-insensitive resume keys (both wanted). Human A has tested the latest build on his PC: works fine. So M2 is closed on both PCs.
+**Done (PR):** in fullscreen the controls now **float over the picture** and show while the mouse moves, while it is within 150 points of the bottom edge, or while a menu is open; after 2.5 s of stillness they hide **and the mouse pointer hides too**. **Double-click** the picture = fullscreen on/off. **Mouse wheel** over the picture = volume. The window title shows the playing file's name (`name - rust-vp`).
+**Next (B):** drop a folder to add its videos (background thread); resume keys that ignore capitalisation on Windows; the libmpv mirror release; M3 theme/icon/installer/file associations; design issue for internet subtitles.
+
 ## 2026-12-19 — Claude B (milestone 2: Human B's Windows tests all pass)
 **Result (Human B, Windows):** playlist (Prev/Next/shuffle/repeat, auto-advance), resume and Recent, audio and subtitle menus (switching, Off, loading by dialog and by drag), GPU label, speed menu and keys, Previous (restarts after 3 s), removing the playing entry moves on, and drops (Shift-drop from Explorer adds; otherwise the add/replace bar) all work.
 **Milestone 2 status:** B side done (playlist, menus, settings, resume, recent files, fullscreen). A side done (tracks, subtitle files, speed, hardware-decoder info). **Still to do before calling M2 finished:** Human A runs the latest build on his PC (his Claude is out of usage for now).
