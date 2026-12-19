@@ -42,6 +42,15 @@ stored in `%APPDATA%\rust-vp\settings.json`. **That file contains the full path 
 `Recent` -> `Clear history` forgets the recent files and the positions. If the settings file is damaged,
 it is kept as `settings.json.bad` and the app starts with defaults; it is never overwritten.
 
+## Subtitles from the internet (optional)
+
+Subtitles menu > "Find subtitles online..." looks for subtitles on [SubDL](https://subdl.com). It is
+off until you agree to a short note the first time, and nothing is ever sent in the background. What is
+sent: the **file name** of the video (not the video itself), the language you pick, and your internet
+address (as with any website). You do not need an account. The subtitle you choose is saved next to the
+video, for example `movie.EN.srt`; an existing file is never overwritten. Builds without the app's
+SubDL key do not show the menu entry.
+
 ## Video library (libmpv)
 
 `libmpv-2.dll` must sit next to `rust-vp.exe` (the downloadable builds include it, with its license

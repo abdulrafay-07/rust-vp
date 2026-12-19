@@ -2,6 +2,10 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (milestone 3: subtitles from the internet, SubDL)
+**Decisions (issue 49):** Human B agreed on SubDL (no user login: search with the app's key, anonymous download from `dl.subdl.com`), has the key, and says SubDL allows it. **Done (PR, tier 2 because of dependencies and workflows):** new `online.rs` (search by file name via `GET /api/v2/files/search`, hits ranked by `match_score`, only `dl.subdl.com/subtitle/...` links accepted, zip unpacked in memory with size limits, output `movie.<LANG>.srt` never overwriting), a "Find subtitles online..." entry in the Subtitles menu (needs a build with the key), a one-time consent window, a results window with language choice, settings `online_subtitles` / `online_language`. New dependencies: `ureq` 3 (HTTPS through the OS's TLS, SChannel on Windows) and `zip` 9 (zip 2.x has known advisories; cargo-deny passes with 9.x). `deny.toml`: one licence exception, `CDLA-Permissive-2.0` for the crate `webpki-root-certs` only (a CA list shipped by ureq). `ci.yml` and `installer.yml` pass the secret `SUBDL_API_KEY` to the release build only; an empty or missing secret hides the menu entry. 5 new tests (reply parsing, link whitelist, unzip, output path).
+**Not verified:** the real round trip (needs the key and internet: Human B tests on Windows); the field names in the v2 reply (`lang`, `match_score`, `release_name`, `url`, `hi`) come from the docs' example; the "300 downloads per day per IP, no key" rule is from the v1 docs. **Known limit:** the key is inside the .exe (and the CI artifact), so it can be extracted; the free key allows 2,000 searches per day for all users together.
+
 ## 2026-12-19 — Claude B (subtitle menu stays open)
 **Done (PR):** the AI review of PR 50 was right: in egui a click inside a menu closes it, so my "stays open" comment was false. The Subtitles menu now closes only on a click outside it (tracks and "Load subtitle file..." still close it), so Earlier / Later can be pressed several times. Also moved a misplaced doc comment. **Not verified:** how it feels on Windows.
 

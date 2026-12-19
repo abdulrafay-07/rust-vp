@@ -10,6 +10,9 @@ allow = [
   "OFL-1.1", "LicenseRef-UFL-1.0", "Ubuntu-font-1.0",
 ]
 
+# CA certificate list that the HTTPS client (ureq) ships; a permissive data licence. Allowed for this one crate only.
+exceptions = [{ allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" }]
+
 [advisories]
 version = 2
 

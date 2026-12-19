@@ -1,0 +1,277 @@
+//! Finding subtitles on the internet (SubDL). Everything here blocks, so it is only ever called from
+//! a worker thread. Nothing runs unless the user asked for it from the Subtitles menu.
+//!
+//! What leaves the PC: the video's file name (not the file), the chosen language, and the user's
+//! IP address (as with any website). The search uses the app's own API key; the download needs no
+//! key and no login.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::media::is_subtitle_file;
+
+/// The app's SubDL key. Put there at build time (GitHub secret `SUBDL_API_KEY`); a build without it
+/// simply has no "Find subtitles online" menu entry.
+pub fn api_key() -> Option<&'static str> {
+    // An empty value (secret not set in GitHub) counts as no key.
+    option_env!("SUBDL_API_KEY").map(str::trim).filter(|key| !key.is_empty())
+}
+
+const SEARCH_URL: &str = "https://api.subdl.com/api/v2/files/search";
+const DOWNLOAD_HOST: &str = "https://dl.subdl.com";
+const USER_AGENT: &str = concat!("rust-vp/", env!("CARGO_PKG_VERSION"));
+const MAX_HITS: usize = 20;
+const MAX_REPLY_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_ZIP_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_SUBTITLE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: usize = 500;
+
+/// Languages offered in the menu: (code SubDL expects, name shown).
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("EN", "English"),
+    ("AR", "Arabic"),
+    ("FA", "Persian"),
+    ("UR", "Urdu"),
+    ("HI", "Hindi"),
+    ("BN", "Bengali"),
+    ("ES", "Spanish"),
+    ("FR", "French"),
+    ("DE", "German"),
+    ("IT", "Italian"),
+    ("PT", "Portuguese"),
+    ("BR_PT", "Portuguese (Brazil)"),
+    ("RU", "Russian"),
+    ("TR", "Turkish"),
+    ("NL", "Dutch"),
+    ("PL", "Polish"),
+    ("ID", "Indonesian"),
+    ("JA", "Japanese"),
+    ("KO", "Korean"),
+    ("ZH", "Chinese"),
+];
+
+/// One subtitle offered by the search.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    /// The release the subtitle was made for, e.g. `Movie.2024.1080p.BluRay.x264-GROUP`.
+    pub release: String,
+    pub language: String,
+    /// How well it matches the file name, 0.0..=1.0 (0.8 and up is a confident match).
+    pub score: f64,
+    pub hearing_impaired: bool,
+    /// Where to download it (`https://dl.subdl.com/...`, already checked).
+    pub url: String,
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
+        .user_agent(USER_AGENT)
+        .build()
+        .into()
+}
+
+/// A readable message for a failed request.
+fn explain(error: &ureq::Error) -> String {
+    match error {
+        ureq::Error::StatusCode(401 | 403) => "SubDL refused the request (the app's key is not accepted).".to_owned(),
+        ureq::Error::StatusCode(429) => "SubDL's limit is used up for now. Try again later.".to_owned(),
+        ureq::Error::StatusCode(code) => format!("SubDL answered with an error ({code})."),
+        ureq::Error::Timeout(_) => "SubDL did not answer in time.".to_owned(),
+        _ => "Could not reach SubDL. Is the internet connection working?".to_owned(),
+    }
+}
+
+/// Searches for subtitles for a video, by its file name, in one language (a SubDL code such as `EN`).
+pub fn search(key: &str, file_name: &str, language: &str) -> Result<Vec<Hit>, String> {
+    let mut reply = agent()
+        .get(SEARCH_URL)
+        .header("Authorization", &format!("Bearer {key}"))
+        .query("filename", file_name)
+        .query("languages", language)
+        .query("subs_per_page", "30")
+        .call()
+        .map_err(|e| explain(&e))?;
+    let body = reply
+        .body_mut()
+        .with_config()
+        .limit(MAX_REPLY_BYTES)
+        .read_to_string()
+        .map_err(|_| "SubDL sent an answer that could not be read.".to_owned())?;
+    parse_hits(&body)
+}
+
+/// Reads a search reply. Lenient: an entry without a usable link is skipped, the rest stay.
+pub fn parse_hits(body: &str) -> Result<Vec<Hit>, String> {
+    let value: Value = serde_json::from_str(body).map_err(|_| "SubDL sent an answer that could not be read.".to_owned())?;
+    if let Some(error) = value.get("error") {
+        let text = error.get("message").and_then(Value::as_str).or_else(|| error.as_str()).unwrap_or("unknown error");
+        return Err(format!("SubDL says: {text}"));
+    }
+    let mut hits: Vec<Hit> = value
+        .get("subtitles")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(hit_from_json).collect())
+        .unwrap_or_default();
+    hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+    hits.truncate(MAX_HITS);
+    Ok(hits)
+}
+
+fn hit_from_json(entry: &Value) -> Option<Hit> {
+    let url = download_url(entry.get("url")?.as_str()?)?;
+    let text = |key: &str| entry.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    Some(Hit {
+        release: text("release_name").or_else(|| text("name")).unwrap_or("(no name)").chars().take(120).collect(),
+        language: text("lang").or_else(|| text("language")).unwrap_or("").to_owned(),
+        score: entry.get("match_score").and_then(Value::as_f64).filter(|s| s.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0),
+        hearing_impaired: entry.get("hi").and_then(Value::as_bool).unwrap_or(false),
+        url,
+    })
+}
+
+/// Turns the link of a search result into a download address, only ever on SubDL's download host:
+/// a reply must not be able to send the app to some other site.
+pub fn download_url(link: &str) -> Option<String> {
+    let path = link.strip_prefix(DOWNLOAD_HOST).unwrap_or(link);
+    let path = path.strip_prefix('/').map(|p| format!("/{p}"))?;
+    let safe = path.starts_with("/subtitle/")
+        && !path.contains("..")
+        && path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.".contains(c));
+    safe.then(|| format!("{DOWNLOAD_HOST}{path}"))
+}
+
+/// Downloads a subtitle (a zip file) and returns the subtitle inside: its extension (`srt`) and bytes.
+pub fn download(url: &str) -> Result<(String, Vec<u8>), String> {
+    let url = download_url(url).ok_or_else(|| "That subtitle has no usable download link.".to_owned())?;
+    let mut reply = agent().get(&url).call().map_err(|e| explain(&e))?;
+    let bytes = reply
+        .body_mut()
+        .with_config()
+        .limit(MAX_ZIP_BYTES)
+        .read_to_vec()
+        .map_err(|_| "The subtitle download failed or was too large.".to_owned())?;
+    extract_subtitle(&bytes)
+}
+
+/// Takes the first subtitle file out of a zip (its extension and bytes). Nothing is written by this;
+/// names inside the zip are only looked at, never used as a path.
+pub fn extract_subtitle(zip_bytes: &[u8]) -> Result<(String, Vec<u8>), String> {
+    let bad = || "The downloaded subtitle file is damaged.".to_owned();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|_| bad())?;
+    for index in 0..archive.len().min(MAX_ZIP_ENTRIES) {
+        let Ok(file) = archive.by_index(index) else { continue };
+        if !file.is_file() {
+            continue;
+        }
+        let Ok(name) = file.name().map(|n| n.into_owned()) else { continue };
+        let name_path = Path::new(&name);
+        if !is_subtitle_file(name_path) {
+            continue;
+        }
+        let extension = name_path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let mut data = Vec::new();
+        file.take(MAX_SUBTITLE_BYTES + 1).read_to_end(&mut data).map_err(|_| bad())?;
+        if data.len() as u64 > MAX_SUBTITLE_BYTES {
+            return Err("The subtitle file is too large.".to_owned());
+        }
+        return Ok((extension, data));
+    }
+    Err("There is no subtitle file inside the download.".to_owned())
+}
+
+/// Where a downloaded subtitle goes: next to the video, `movie.<language>.srt`. A name that is taken
+/// already gets a number (`movie.EN.2.srt`), so nothing the user has is ever overwritten.
+pub fn output_path(video: &Path, language: &str, extension: &str) -> PathBuf {
+    let stem = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "subtitle".to_owned());
+    let folder = video.parent().map(Path::to_path_buf).unwrap_or_default();
+    let tag: String = language.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(8).collect();
+    let tag = if tag.is_empty() { "online".to_owned() } else { tag };
+    let mut candidate = folder.join(format!("{stem}.{tag}.{extension}"));
+    let mut number = 2;
+    while candidate.exists() {
+        candidate = folder.join(format!("{stem}.{tag}.{number}.{extension}"));
+        number += 1;
+    }
+    candidate
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn zip_with(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut out);
+            for (name, data) in files {
+                let _ = writer.start_file(*name, zip::write::SimpleFileOptions::default());
+                let _ = writer.write_all(data);
+            }
+            let _ = writer.finish();
+        }
+        out.into_inner()
+    }
+
+    #[test]
+    fn it_reads_a_search_reply_and_ranks_by_score() {
+        let body = r#"{"status":true,"subtitles":[
+            {"release_name":"B.2024.720p","lang":"english","match_score":0.4,"url":"/subtitle/1-2.zip","hi":true},
+            {"release_name":"A.2024.1080p","lang":"english","match_score":0.92,"url":"/subtitle/3-4.zip"},
+            {"release_name":"no link","match_score":1.0},
+            {"release_name":"elsewhere","match_score":0.99,"url":"https://evil.example/subtitle/9.zip"}]}"#;
+        let hits = parse_hits(body).expect("valid reply");
+        assert_eq!(hits.len(), 2, "entries without a safe link are dropped");
+        assert_eq!(hits[0].release, "A.2024.1080p");
+        assert_eq!(hits[0].url, "https://dl.subdl.com/subtitle/3-4.zip");
+        assert!(hits[1].hearing_impaired);
+    }
+
+    #[test]
+    fn it_reports_errors_and_nonsense_without_panicking() {
+        assert!(parse_hits(r#"{"error":{"code":"quota_exceeded","message":"Daily request quota exceeded."}}"#)
+            .is_err_and(|e| e.contains("Daily request quota")));
+        assert!(parse_hits("not json").is_err());
+        assert_eq!(parse_hits("{}").map(|h| h.len()), Ok(0));
+        assert_eq!(parse_hits(r#"{"subtitles":[{"url":5,"match_score":"x"}]}"#).map(|h| h.len()), Ok(0));
+    }
+
+    #[test]
+    fn only_subdl_download_links_are_accepted() {
+        assert!(download_url("/subtitle/3197651-3213944.zip").is_some());
+        assert!(download_url("https://dl.subdl.com/subtitle/3197651-3213944.zip").is_some());
+        assert_eq!(download_url("https://evil.example/subtitle/1.zip"), None);
+        assert_eq!(download_url("/subtitle/../secret"), None);
+        assert_eq!(download_url("/other/1.zip"), None);
+        assert_eq!(download_url("/subtitle/1.zip?api_key=x"), None, "no query strings");
+        assert_eq!(download_url("subtitle/1.zip"), None);
+    }
+
+    #[test]
+    fn it_takes_the_subtitle_out_of_a_zip() {
+        let zip = zip_with(&[("readme.txt", b"hi"), ("Movie.2024.EN.SRT", b"1\n00:00:01,000 --> 00:00:02,000\nHello\n")]);
+        let (extension, data) = extract_subtitle(&zip).expect("a subtitle inside");
+        assert_eq!(extension, "srt");
+        assert!(data.starts_with(b"1\n"));
+        assert!(extract_subtitle(&zip_with(&[("a.txt", b"x")])).is_err());
+        assert!(extract_subtitle(b"not a zip").is_err());
+    }
+
+    #[test]
+    fn it_never_overwrites_and_never_uses_names_from_the_reply() {
+        let dir = std::env::temp_dir().join(format!("rust-vp-online-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let video = dir.join("Movie.mkv");
+        let first = output_path(&video, "EN", "srt");
+        assert_eq!(first, dir.join("Movie.EN.srt"));
+        let _ = std::fs::write(&first, b"x");
+        assert_eq!(output_path(&video, "EN", "srt"), dir.join("Movie.EN.2.srt"));
+        assert_eq!(output_path(&video, "../../x", "ass"), dir.join("Movie.x.ass"), "odd characters are dropped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

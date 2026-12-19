@@ -35,7 +35,7 @@ fn same_path_with(a: &str, b: &str, ignore_case: bool) -> bool {
 }
 
 /// The keys this version knows. Anything else in the file (written by a newer version) is kept.
-const KNOWN_KEYS: &[&str] = &["volume", "muted", "shuffle", "repeat", "recent", "resume", "window"];
+const KNOWN_KEYS: &[&str] = &["volume", "muted", "shuffle", "repeat", "recent", "resume", "window", "online_subtitles", "online_language"];
 
 /// Where one file was left off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,6 +86,10 @@ pub struct Settings {
     pub resume: Vec<ResumeEntry>,
     /// Where the window was last time.
     pub window: Option<WindowState>,
+    /// The user agreed to look for subtitles on the internet (asked once; off until then).
+    pub online_subtitles: bool,
+    /// Language code asked for in the online search (a SubDL code such as `EN`).
+    pub online_language: String,
     /// Keys from a newer version of the app, written back unchanged.
     extra: Map<String, Value>,
 }
@@ -100,6 +104,8 @@ impl Default for Settings {
             recent: Vec::new(),
             resume: Vec::new(),
             window: None,
+            online_subtitles: false,
+            online_language: "EN".to_owned(),
             extra: Map::new(),
         }
     }
@@ -133,6 +139,12 @@ impl Settings {
                 .get("window")
                 .and_then(|v| serde_json::from_value::<WindowState>(v.clone()).ok())
                 .filter(WindowState::is_sane),
+            online_subtitles: object.get("online_subtitles").and_then(Value::as_bool).unwrap_or(defaults.online_subtitles),
+            online_language: object
+                .get("online_language")
+                .and_then(Value::as_str)
+                .filter(|code| (1..=8).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                .map_or(defaults.online_language, str::to_owned),
             extra: object.iter().filter(|(k, _)| !KNOWN_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(),
         };
         settings.sanitize();
@@ -147,6 +159,8 @@ impl Settings {
         object.insert("repeat".into(), serde_json::to_value(self.repeat).unwrap_or(Value::Null));
         object.insert("recent".into(), self.recent.iter().cloned().map(Value::from).collect());
         object.insert("resume".into(), serde_json::to_value(&self.resume).unwrap_or(Value::Null));
+        object.insert("online_subtitles".into(), self.online_subtitles.into());
+        object.insert("online_language".into(), self.online_language.clone().into());
         match &self.window {
             Some(window) => object.insert("window".into(), serde_json::to_value(window).unwrap_or(Value::Null)),
             None => object.remove("window"),
