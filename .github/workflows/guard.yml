@@ -4,16 +4,14 @@
 # SECURITY: `pull_request_target` and `workflow_run` run THIS file as it is on the default branch,
 # so a PR cannot edit the checks that judge it. These jobs only call the GitHub API and run
 # scripts from the default branch; they never check out or execute PR code.
-# Known residual gap: `pull_request_review` runs the PR's own copy of this file (GitHub limitation).
-# Changes to `.github/**` are tier 2 (the other Claude must approve), which covers that case.
 name: guard
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened]
-  pull_request_review:
-    types: [submitted, dismissed]
+    types: [opened, synchronize, reopened, edited]   # `edited` also covers a changed base branch
   workflow_run:
-    workflows: [ai-review]
+    # `review-event` is a no-op workflow that fires on every review; because `workflow_run` always runs
+    # the default-branch copy of THIS file, review-triggered evaluation never comes from PR code.
+    workflows: [ai-review, review-event]
     types: [completed]
 permissions:
   contents: read

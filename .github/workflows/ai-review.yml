@@ -27,12 +27,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+      # Trusted copy of the scripts (default branch), so a PR cannot change how it is classified here.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: trusted
       - name: Is this a tier-1 PR? (cost saving only; the merge gate recomputes the tier itself)
         id: t
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
-            const { classify } = require('./.github/scripts/tier.js');
+            const { classify } = require('./trusted/.github/scripts/tier.js');
             const pr = context.payload.pull_request;
             const files = await github.paginate(github.rest.pulls.listFiles,
               { ...context.repo, pull_number: pr.number, per_page: 100 });

@@ -3,11 +3,17 @@
 const { classify, gate } = require('./tier.js');
 
 module.exports = async ({ github, context, core }) => {
-  const number = context.eventName === 'workflow_run'
+  const { owner, repo } = context.repo;
+  let number = context.eventName === 'workflow_run'
     ? context.payload.workflow_run.pull_requests?.[0]?.number
     : context.payload.pull_request?.number;
+  if (!number && context.eventName === 'workflow_run') {
+    // `pull_requests` can be empty (e.g. review events); look the PR up by its head commit instead.
+    const { data } = await github.rest.repos.listPullRequestsAssociatedWithCommit(
+      { owner, repo, commit_sha: context.payload.workflow_run.head_sha });
+    number = data.find(p => p.state === 'open')?.number;
+  }
   if (!number) return core.info('No pull request for this event.');
-  const { owner, repo } = context.repo;
   const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
   if (pr.state !== 'open') return core.info('PR is not open.');
   const head = pr.head.sha;
