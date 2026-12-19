@@ -53,6 +53,9 @@ const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_INT64: c_int = 4;
 const FORMAT_DOUBLE: c_int = 5;
+const FORMAT_NODE: c_int = 6;
+const FORMAT_NODE_ARRAY: c_int = 7;
+const FORMAT_NODE_MAP: c_int = 8;
 
 // `mpv_event_id` values.
 const EVENT_NONE: c_int = 0;
@@ -91,6 +94,10 @@ const OBSERVED: &[(&str, c_int)] = &[
     ("dwidth", FORMAT_INT64),
     ("dheight", FORMAT_INT64),
     ("eof-reached", FORMAT_FLAG),
+    // The audio, video and subtitle tracks of the file, as a tree (`MPV_FORMAT_NODE`).
+    ("track-list", FORMAT_NODE),
+    // Which hardware decoder is in use ("no" or empty when none).
+    ("hwdec-current", FORMAT_STRING),
 ];
 
 /// mpv's opaque handle (`mpv_handle`).
@@ -127,6 +134,31 @@ struct RawEventProperty {
 struct RawEndFile {
     reason: c_int,
     error: c_int,
+}
+
+/// The value part of `mpv_node`. Only the members we read are declared; the union is still as
+/// big as C's (8 bytes).
+#[repr(C)]
+union RawNodeValue {
+    string: *mut c_char,
+    flag: c_int,
+    int64: i64,
+    list: *mut RawNodeList,
+}
+
+/// `mpv_node`: a value with a format tag (a tree when it holds a list).
+#[repr(C)]
+struct RawNode {
+    value: RawNodeValue,
+    format: c_int,
+}
+
+/// `mpv_node_list`: the items of an array or map node. `keys` is only set for maps.
+#[repr(C)]
+struct RawNodeList {
+    num: c_int,
+    values: *mut RawNode,
+    keys: *mut *mut c_char,
 }
 
 /// `mpv_render_param`: a type tag and a pointer to its value.
@@ -252,6 +284,19 @@ impl Api {
     }
 }
 
+/// One entry of libmpv's `track-list`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TrackInfo {
+    pub(crate) id: i64,
+    /// `"audio"`, `"video"` or `"sub"`.
+    pub(crate) kind: String,
+    pub(crate) lang: Option<String>,
+    pub(crate) title: Option<String>,
+    pub(crate) codec: Option<String>,
+    /// Whether this is the track of its kind that is playing now.
+    pub(crate) selected: bool,
+}
+
 /// A property's value as libmpv reported it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
@@ -261,6 +306,8 @@ pub(crate) enum Value {
     Int(i64),
     Double(f64),
     Text(String),
+    /// The tracks of the loaded file (the `track-list` property).
+    Tracks(Vec<TrackInfo>),
 }
 
 /// The events the player cares about, copied out of libmpv's memory.
@@ -592,10 +639,134 @@ unsafe fn property_event(raw: &RawEvent) -> Option<Event> {
                     Value::Text(unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned())
                 }
             }
+            FORMAT_NODE if name == "track-list" => {
+                // SAFETY: for MPV_FORMAT_NODE, `data` points to an mpv_node that stays valid
+                // until the next wait_event call.
+                Value::Tracks(unsafe { parse_track_list(&*(property.data as *const RawNode)) })
+            }
             _ => Value::None,
         }
     };
     Some(Event::Property { name, value })
+}
+
+/// Reads libmpv's `track-list` (an array of maps) into plain Rust values. Anything that does not
+/// look as expected is skipped rather than trusted.
+///
+/// # Safety
+/// `node` and everything it points to must be valid, as for a node libmpv has just handed over.
+unsafe fn parse_track_list(node: &RawNode) -> Vec<TrackInfo> {
+    let mut tracks = Vec::new();
+    if node.format != FORMAT_NODE_ARRAY {
+        return tracks;
+    }
+    // SAFETY: the format says the union holds a list pointer.
+    let list = unsafe { node.value.list };
+    if list.is_null() {
+        return tracks;
+    }
+    // SAFETY: non-null, and valid per this function's contract.
+    let list = unsafe { &*list };
+    if list.values.is_null() {
+        return tracks;
+    }
+    for index in 0..usize::try_from(list.num).unwrap_or(0) {
+        // SAFETY: `values` holds `num` nodes.
+        let entry = unsafe { &*list.values.add(index) };
+        // SAFETY: valid per this function's contract.
+        if let Some(track) = unsafe { parse_track(entry) } {
+            tracks.push(track);
+        }
+    }
+    tracks
+}
+
+/// Reads one map of `track-list`. Returns `None` if it has no id or no type.
+///
+/// # Safety
+/// As for [`parse_track_list`].
+unsafe fn parse_track(entry: &RawNode) -> Option<TrackInfo> {
+    if entry.format != FORMAT_NODE_MAP {
+        return None;
+    }
+    // SAFETY: the format says the union holds a list pointer.
+    let map = unsafe { entry.value.list };
+    if map.is_null() {
+        return None;
+    }
+    // SAFETY: non-null, and valid per this function's contract.
+    let map = unsafe { &*map };
+    if map.values.is_null() || map.keys.is_null() {
+        return None;
+    }
+    let (mut id, mut kind, mut lang, mut title, mut codec, mut selected) =
+        (None, None, None, None, None, false);
+    for index in 0..usize::try_from(map.num).unwrap_or(0) {
+        // SAFETY: `keys` and `values` both hold `num` items.
+        let (key, value) = unsafe { (*map.keys.add(index), &*map.values.add(index)) };
+        if key.is_null() {
+            continue;
+        }
+        // SAFETY: a non-null key is a NUL-terminated string.
+        let key = unsafe { CStr::from_ptr(key) }.to_string_lossy();
+        match &*key {
+            "id" => id = unsafe { node_int(value) },
+            "type" => kind = unsafe { node_text(value) },
+            "lang" => lang = unsafe { node_text(value) },
+            "title" => title = unsafe { node_text(value) },
+            "codec" => codec = unsafe { node_text(value) },
+            "selected" => selected = unsafe { node_flag(value) },
+            _ => {}
+        }
+    }
+    Some(TrackInfo {
+        id: id?,
+        kind: kind?,
+        lang,
+        title,
+        codec,
+        selected,
+    })
+}
+
+/// The text of a string node, if it is one.
+///
+/// # Safety
+/// As for [`parse_track_list`].
+unsafe fn node_text(node: &RawNode) -> Option<String> {
+    if node.format != FORMAT_STRING {
+        return None;
+    }
+    // SAFETY: the format says the union holds a string pointer.
+    let text = unsafe { node.value.string };
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: a non-null string from mpv is NUL-terminated.
+    Some(unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned())
+}
+
+/// The number of an integer node, if it is one.
+///
+/// # Safety
+/// As for [`parse_track_list`].
+unsafe fn node_int(node: &RawNode) -> Option<i64> {
+    if node.format == FORMAT_INT64 {
+        // SAFETY: the format says the union holds an integer. (An `if`, not `then_some`: that
+        // would read the member even when the node holds something else.)
+        Some(unsafe { node.value.int64 })
+    } else {
+        None
+    }
+}
+
+/// The value of a yes/no node; anything else counts as "no".
+///
+/// # Safety
+/// As for [`parse_track_list`].
+unsafe fn node_flag(node: &RawNode) -> bool {
+    // SAFETY: the format says which union member is set.
+    node.format == FORMAT_FLAG && unsafe { node.value.flag } != 0
 }
 
 impl Drop for Mpv {
@@ -715,6 +886,65 @@ mod tests {
         let exe = std::env::current_exe().expect("the test program has a path");
         assert_eq!(dll.file_name().and_then(|n| n.to_str()), Some(DLL_NAME));
         assert_eq!(dll.parent(), exe.parent());
+    }
+
+    /// Builds, by hand, the memory libmpv hands over for `track-list`: an array holding one map
+    /// `{id: 2, type: "audio", lang: "eng", selected: yes}`, and checks it is read correctly.
+    #[test]
+    fn a_track_list_node_is_read_into_plain_values() {
+        let keys: Vec<CString> = ["id", "type", "lang", "selected"]
+            .iter()
+            .map(|key| CString::new(*key).expect("no NUL in the key"))
+            .collect();
+        let mut key_pointers: Vec<*mut c_char> =
+            keys.iter().map(|key| key.as_ptr().cast_mut()).collect();
+        let kind = CString::new("audio").expect("no NUL");
+        let lang = CString::new("eng").expect("no NUL");
+        let mut values = vec![
+            RawNode { value: RawNodeValue { int64: 2 }, format: FORMAT_INT64 },
+            RawNode { value: RawNodeValue { string: kind.as_ptr().cast_mut() }, format: FORMAT_STRING },
+            RawNode { value: RawNodeValue { string: lang.as_ptr().cast_mut() }, format: FORMAT_STRING },
+            RawNode { value: RawNodeValue { flag: 1 }, format: FORMAT_FLAG },
+        ];
+        let mut map = RawNodeList {
+            num: 4,
+            values: values.as_mut_ptr(),
+            keys: key_pointers.as_mut_ptr(),
+        };
+        let mut entries = vec![RawNode {
+            value: RawNodeValue { list: &raw mut map },
+            format: FORMAT_NODE_MAP,
+        }];
+        let mut array = RawNodeList {
+            num: 1,
+            values: entries.as_mut_ptr(),
+            keys: ptr::null_mut(),
+        };
+        let top = RawNode {
+            value: RawNodeValue { list: &raw mut array },
+            format: FORMAT_NODE_ARRAY,
+        };
+
+        // SAFETY: `top` and everything it points to is alive and well-formed, as built above.
+        let tracks = unsafe { parse_track_list(&top) };
+        assert_eq!(
+            tracks,
+            vec![TrackInfo {
+                id: 2,
+                kind: "audio".to_owned(),
+                lang: Some("eng".to_owned()),
+                title: None,
+                codec: None,
+                selected: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_node_that_is_not_a_list_gives_no_tracks() {
+        let node = RawNode { value: RawNodeValue { flag: 1 }, format: FORMAT_FLAG };
+        // SAFETY: a plain flag node, as libmpv would hand over.
+        assert!(unsafe { parse_track_list(&node) }.is_empty());
     }
 
     #[test]
