@@ -174,6 +174,49 @@ impl fmt::Display for PlayerError {
 
 impl std::error::Error for PlayerError {}
 
+/// The name of a file without its folder, for naming it in a message.
+fn file_name_of(path: &Path) -> Option<String> {
+    path.file_name().map(|name| name.to_string_lossy().into_owned())
+}
+
+/// What to tell the user when libmpv could not play a file, in plain words. `code` is libmpv's
+/// error code; the number stays at the end (in brackets) so a bug report can quote it.
+/// `technical` is libmpv's own wording, used only for codes with no better text.
+fn friendly_play_error(code: c_int, file: Option<&str>, technical: &str) -> String {
+    let name = file.map(|name| format!("\"{name}\""));
+    let subject = name.clone().unwrap_or_else(|| "The file".to_owned());
+    let object = name.unwrap_or_else(|| "the file".to_owned());
+    let message = match code {
+        mpv::ERROR_LOADING_FAILED => format!(
+            "{subject} could not be opened. It may be missing, damaged, or on a drive that is not available."
+        ),
+        mpv::ERROR_UNKNOWN_FORMAT => format!(
+            "{subject} is not a kind of file the player recognises, or the file is damaged."
+        ),
+        mpv::ERROR_NOTHING_TO_PLAY => format!("{subject} has nothing the player can play."),
+        mpv::ERROR_AO_INIT_FAILED => format!(
+            "The sound for {object} could not be started. Check that a sound device is available."
+        ),
+        mpv::ERROR_VO_INIT_FAILED => format!(
+            "The picture for {object} could not be started (a problem with the graphics)."
+        ),
+        mpv::ERROR_UNSUPPORTED | mpv::ERROR_NOT_IMPLEMENTED => {
+            format!("{subject} uses something the player does not support.")
+        }
+        // No better words: libmpv's own, which already end with the code.
+        _ => return format!("{subject} could not be played: {technical}."),
+    };
+    format!("{message} (error {code})")
+}
+
+/// The same for a subtitle file that libmpv could not load.
+fn friendly_subtitle_error(code: c_int, file: Option<&str>) -> String {
+    let subject = file.map_or_else(|| "The subtitle file".to_owned(), |name| format!("\"{name}\""));
+    format!(
+        "{subject} could not be loaded as subtitles. It may be damaged, or not a kind of subtitle file the player understands. (error {code})"
+    )
+}
+
 /// What the player knows, kept up to date from libmpv's property-change events.
 struct Cache {
     state: PlaybackState,
@@ -341,6 +384,10 @@ pub struct Player {
     egui_ctx: Option<egui::Context>,
     /// Starting the preview instance failed once: do not try (and complain) again.
     thumbs_failed: bool,
+    /// The name (not the folder) of the file last asked for, to name it in an error message.
+    last_opened: Option<String>,
+    /// The same for the last subtitle file.
+    last_subtitle: Option<String>,
     // Raw pointers are neither `Send` nor `Sync`, which pins the player to the UI thread.
     _ui_thread_only: PhantomData<*const ()>,
 }
@@ -378,6 +425,8 @@ impl Player {
             mpv: None,
             cache: Cache::new(),
             pending: Vec::new(),
+            last_opened: None,
+            last_subtitle: None,
             _ui_thread_only: PhantomData,
         }
     }
@@ -391,13 +440,12 @@ impl Player {
         }
     }
 
-    /// mpv's description of an error code, prefixed with what was being done.
-    fn describe(&self, code: c_int, what: &str) -> String {
-        let reason = match &self.mpv {
+    /// libmpv's own words for an error code, for the messages that have no better text.
+    fn mpv_text(&self, code: c_int) -> String {
+        match &self.mpv {
             Some(mpv) => mpv.error_text(code),
             None => format!("libmpv error {code}"),
-        };
-        format!("{what}: {reason}")
+        }
     }
 
     /// Opens a file and starts playing it. Returns as soon as the request is queued; the outcome
@@ -416,8 +464,14 @@ impl Player {
                 path.display()
             )));
         };
-        mpv.command_async(OPEN_REQUEST, &["loadfile", text, "replace"])
-            .map_err(|error| PlayerError::OpenFailed(error.to_string()))
+        let result = mpv
+            .command_async(OPEN_REQUEST, &["loadfile", text, "replace"])
+            .map_err(|error| PlayerError::OpenFailed(error.to_string()));
+        if result.is_ok() {
+            // Remembered only to name the file if playing it fails later.
+            self.last_opened = file_name_of(path);
+        }
+        result
     }
 
     /// Starts or resumes playback.
@@ -573,8 +627,13 @@ impl Player {
                 path.display()
             )));
         };
-        mpv.command_async(SUBTITLE_REQUEST, &["sub-add", text, "select"])
-            .map_err(|error| PlayerError::OpenFailed(error.to_string()))
+        let result = mpv
+            .command_async(SUBTITLE_REQUEST, &["sub-add", text, "select"])
+            .map_err(|error| PlayerError::OpenFailed(error.to_string()));
+        if result.is_ok() {
+            self.last_subtitle = file_name_of(path);
+        }
+        result
     }
 
     /// The hardware decoder libmpv is using for the current video (for example `d3d11va`), or
@@ -667,22 +726,27 @@ impl Player {
                 mpv::Event::PlaybackRestart => self.cache.seek_hold_until = None,
                 mpv::Event::EndFile { reason, error } => {
                     if reason == mpv::END_FILE_REASON_ERROR {
-                        out.push(PlayerEvent::Error(
-                            self.describe(error, "could not play the file"),
-                        ));
+                        out.push(PlayerEvent::Error(friendly_play_error(
+                            error,
+                            self.last_opened.as_deref(),
+                            &self.mpv_text(error),
+                        )));
                     } else if reason == mpv::END_FILE_REASON_EOF {
                         self.cache.report_end_of_file(&mut out);
                     }
                 }
                 mpv::Event::CommandReply { userdata, error } => {
                     if error < 0 {
-                        let what = match userdata {
-                            OPEN_REQUEST => Some("could not open the file"),
-                            SUBTITLE_REQUEST => Some("could not load the subtitle file"),
-                            _ => None,
-                        };
-                        if let Some(what) = what {
-                            out.push(PlayerEvent::Error(self.describe(error, what)));
+                        match userdata {
+                            OPEN_REQUEST => out.push(PlayerEvent::Error(friendly_play_error(
+                                error,
+                                self.last_opened.as_deref(),
+                                &self.mpv_text(error),
+                            ))),
+                            SUBTITLE_REQUEST => out.push(PlayerEvent::Error(
+                                friendly_subtitle_error(error, self.last_subtitle.as_deref()),
+                            )),
+                            _ => {}
                         }
                     }
                 }
@@ -800,6 +864,58 @@ mod tests {
         p.request_thumbnail(f64::NAN);
         assert!(p.thumbnail().is_none());
         assert!(p.poll_events().is_empty(), "and no complaint either");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_named_and_explained() {
+        let text = friendly_play_error(mpv::ERROR_LOADING_FAILED, Some("movie.mkv"), "loading failed");
+        assert!(text.starts_with("\"movie.mkv\" could not be opened."), "{text}");
+        assert!(text.contains("missing, damaged"), "{text}");
+        assert!(text.ends_with("(error -13)"), "{text}");
+    }
+
+    #[test]
+    fn each_known_error_code_has_its_own_words() {
+        let words = |code| friendly_play_error(code, Some("a.mkv"), "technical");
+        assert!(words(mpv::ERROR_UNKNOWN_FORMAT).contains("not a kind of file the player recognises"));
+        assert!(words(mpv::ERROR_NOTHING_TO_PLAY).contains("has nothing the player can play"));
+        assert!(words(mpv::ERROR_AO_INIT_FAILED).contains("sound for \"a.mkv\" could not be started"));
+        assert!(words(mpv::ERROR_VO_INIT_FAILED).contains("picture for \"a.mkv\" could not be started"));
+        assert!(words(mpv::ERROR_UNSUPPORTED).contains("does not support"));
+        assert_eq!(words(mpv::ERROR_UNSUPPORTED).replace("-18", "-19"), words(mpv::ERROR_NOT_IMPLEMENTED));
+        for code in [-13, -14, -15, -16, -17, -18, -19] {
+            assert!(words(code).ends_with(&format!("(error {code})")));
+            assert!(!words(code).contains("technical"), "known codes never show libmpv's wording");
+        }
+    }
+
+    #[test]
+    fn without_a_file_name_the_sentences_still_read_well() {
+        let start = friendly_play_error(mpv::ERROR_UNKNOWN_FORMAT, None, "x");
+        assert!(start.starts_with("The file is not a kind of file"), "{start}");
+        let middle = friendly_play_error(mpv::ERROR_AO_INIT_FAILED, None, "x");
+        assert!(middle.starts_with("The sound for the file could not be started"), "{middle}");
+    }
+
+    #[test]
+    fn an_unknown_error_code_falls_back_to_libmpvs_own_words() {
+        let text = friendly_play_error(-20, Some("a.mkv"), "generic error (libmpv error -20)");
+        assert_eq!(text, "\"a.mkv\" could not be played: generic error (libmpv error -20).");
+    }
+
+    #[test]
+    fn a_bad_subtitle_file_is_named_and_explained() {
+        let named = friendly_subtitle_error(-13, Some("movie.srt"));
+        assert!(named.starts_with("\"movie.srt\" could not be loaded as subtitles."), "{named}");
+        assert!(named.ends_with("(error -13)"), "{named}");
+        assert!(friendly_subtitle_error(-13, None).starts_with("The subtitle file could not"));
+    }
+
+    #[test]
+    fn only_the_file_name_is_kept_for_messages() {
+        let path = Path::new("films").join("a b.mkv");
+        assert_eq!(file_name_of(&path).as_deref(), Some("a b.mkv"));
+        assert_eq!(file_name_of(Path::new("")), None);
     }
 
     #[test]
