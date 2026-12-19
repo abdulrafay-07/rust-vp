@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // no console window in release builds
 //! rust-vp app shell (Claude B). Window + controls bar. Video comes from `rust-vp-player` (Claude A).
+mod playlist;
 mod ui;
 
 fn main() -> eframe::Result {
+    // Files given on the command line (also what "Open with" passes) start playing at once.
+    let files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
     let options = eframe::NativeOptions {
         // The mpv render API draws through OpenGL, so the glow renderer is required.
         renderer: eframe::Renderer::Glow,
@@ -15,6 +18,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "rust-vp",
         options,
-        Box::new(|cc| Ok(Box::new(ui::App::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, files)))),
     )
 }

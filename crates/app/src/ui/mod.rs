@@ -7,14 +7,16 @@
 
 mod actions;
 mod controls;
+mod playlist_panel;
 mod theme;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui;
 use rust_vp_player::{Player, PlayerError, PlayerEvent, VOLUME_MAX, VOLUME_MIN};
 
+use crate::playlist::Playlist;
 use actions::{Action, VIDEO_EXTENSIONS};
 
 /// Seconds a plain arrow key seeks; with Shift it is the long jump.
@@ -27,19 +29,69 @@ pub struct App {
     player: Result<Player, PlayerError>,
     /// Last error to show the user (open failure or `PlayerEvent::Error`).
     notice: Option<String>,
-    /// Receives the file chosen in the open dialog (`None` = cancelled).
-    dialog: Option<Receiver<Option<PathBuf>>>,
+    /// Receives the files chosen in the open/add dialog (`None` = cancelled).
+    dialog: Option<Receiver<(DialogKind, Option<Vec<PathBuf>>)>>,
     controls: controls::ControlsState,
+    playlist: Playlist,
+    show_playlist: bool,
+}
+
+/// What a finished file dialog should do with its files.
+#[derive(Clone, Copy)]
+enum DialogKind {
+    /// Replace the playlist and play.
+    Open,
+    /// Append to the playlist.
+    Add,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    /// `files` are the paths given on the command line (empty when started normally).
+    pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Self {
         theme::apply(&cc.egui_ctx);
-        Self { player: Player::new(cc), notice: None, dialog: None, controls: controls::ControlsState::default() }
+        // Any seed will do for shuffling; the clock gives a different order every run.
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos() as u64);
+        let mut app = Self {
+            player: Player::new(cc),
+            notice: None,
+            dialog: None,
+            controls: controls::ControlsState::default(),
+            playlist: Playlist::new(seed),
+            show_playlist: files.len() > 1,
+        };
+        if !files.is_empty() {
+            app.playlist.replace(files);
+            app.play_current();
+        }
+        app
+    }
+
+    /// Starts playing a file; a failure shows in the notice bar.
+    fn play(&mut self, path: &Path) {
+        self.notice = None;
+        if let Ok(player) = &mut self.player
+            && let Err(error) = player.open(path)
+        {
+            self.notice = Some(error.to_string());
+        }
+    }
+
+    fn play_current(&mut self) {
+        if let Some(path) = self.playlist.current().map(Path::to_path_buf) {
+            self.play(&path);
+        }
+    }
+
+    fn play_selected(&mut self, path: Option<PathBuf>) {
+        if let Some(path) = path {
+            self.play(&path);
+        }
     }
 
     /// Opens the system file dialog on a worker thread (a dialog on the UI thread would freeze the window).
-    fn start_dialog(&mut self, ctx: &egui::Context) {
+    fn start_dialog(&mut self, ctx: &egui::Context, kind: DialogKind) {
         if self.dialog.is_some() {
             return;
         }
@@ -49,9 +101,9 @@ impl App {
             let picked = rfd::FileDialog::new()
                 .add_filter("Video and audio", VIDEO_EXTENSIONS)
                 .add_filter("All files", &["*"])
-                .pick_file();
+                .pick_files();
             // The receiver may be gone if the app is closing; nothing to do then.
-            let _ = tx.send(picked);
+            let _ = tx.send((kind, picked));
             ctx.request_repaint();
         });
         self.dialog = Some(rx);
@@ -60,9 +112,12 @@ impl App {
     fn poll_dialog(&mut self) -> Option<Action> {
         let rx = self.dialog.as_ref()?;
         match rx.try_recv() {
-            Ok(picked) => {
+            Ok((kind, picked)) => {
                 self.dialog = None;
-                picked.map(Action::Open)
+                picked.filter(|files| !files.is_empty()).map(|files| match kind {
+                    DialogKind::Open => Action::OpenFiles(files),
+                    DialogKind::Add => Action::AddFiles(files),
+                })
             }
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => {
@@ -76,9 +131,9 @@ impl App {
     fn input_actions(ctx: &egui::Context) -> Vec<Action> {
         let mut out = Vec::new();
         ctx.input(|i| {
-            // Several files at once: open the first only (a playlist comes in milestone 2).
-            if let Some(file) = i.raw.dropped_files.first() {
-                out.push(Action::Open(file.path().to_path_buf()));
+            let dropped: Vec<PathBuf> = i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect();
+            if !dropped.is_empty() {
+                out.push(Action::OpenFiles(dropped));
             }
         });
         if ctx.egui_wants_keyboard_input() {
@@ -92,9 +147,15 @@ impl App {
             if i.key_pressed(egui::Key::ArrowUp) { out.push(Action::VolumeBy(VOLUME_STEP)); }
             if i.key_pressed(egui::Key::ArrowDown) { out.push(Action::VolumeBy(-VOLUME_STEP)); }
             if i.key_pressed(egui::Key::M) { out.push(Action::ToggleMute); }
+            if i.key_pressed(egui::Key::N) { out.push(Action::Next); }
+            if i.key_pressed(egui::Key::P) { out.push(Action::Prev); }
+            if i.key_pressed(egui::Key::L) { out.push(Action::TogglePlaylistPanel); }
+            if i.key_pressed(egui::Key::S) { out.push(Action::ToggleShuffle); }
+            if i.key_pressed(egui::Key::R) { out.push(Action::CycleRepeat); }
             if i.key_pressed(egui::Key::F) { out.push(Action::ToggleFullscreen); }
             if i.key_pressed(egui::Key::Escape) { out.push(Action::ExitFullscreen); }
             if i.modifiers.command && i.key_pressed(egui::Key::O) { out.push(Action::OpenDialog); }
+            if i.modifiers.command && i.key_pressed(egui::Key::A) { out.push(Action::AddDialog); }
         });
         out
     }
@@ -118,19 +179,57 @@ impl App {
                 }
                 return;
             }
-            Action::OpenDialog => return self.start_dialog(ctx),
+            Action::OpenDialog => return self.start_dialog(ctx, DialogKind::Open),
+            Action::AddDialog => return self.start_dialog(ctx, DialogKind::Add),
+            Action::TogglePlaylistPanel => {
+                self.show_playlist = !self.show_playlist;
+                return;
+            }
+            // Playlist changes work on the list; only starting a file needs the player.
+            Action::OpenFiles(files) => {
+                self.playlist.replace(files);
+                self.show_playlist |= self.playlist.items().len() > 1;
+                return self.play_current();
+            }
+            Action::AddFiles(files) => {
+                let nothing_playing = self.player.as_ref().map_or(true, |p| p.state().file.is_none());
+                let first = self.playlist.add(files);
+                self.show_playlist = true;
+                if let (true, Some(first)) = (nothing_playing, first) {
+                    let path = self.playlist.select(first);
+                    self.play_selected(path);
+                }
+                return;
+            }
+            Action::PlayIndex(index) => {
+                let path = self.playlist.select(index);
+                return self.play_selected(path);
+            }
+            Action::Next => {
+                let path = self.playlist.next();
+                return self.play_selected(path);
+            }
+            Action::Prev => {
+                let path = self.playlist.prev();
+                return self.play_selected(path);
+            }
+            Action::RemoveAt(index) => return self.playlist.remove(index),
+            Action::MoveItem { from, to } => return self.playlist.move_item(from, to),
+            Action::ClearPlaylist => return self.playlist.clear(),
+            Action::ToggleShuffle => {
+                let on = !self.playlist.shuffle();
+                return self.playlist.set_shuffle(on);
+            }
+            Action::CycleRepeat => {
+                let next = self.playlist.repeat().cycle();
+                return self.playlist.set_repeat(next);
+            }
             _ => {}
         }
         let Ok(player) = &mut self.player else { return };
         // Keys must not poke the player when nothing is loaded (the buttons are greyed out then).
         let loaded = player.state().file.is_some();
         match action {
-            Action::Open(path) => {
-                self.notice = None;
-                if let Err(e) = player.open(&path) {
-                    self.notice = Some(e.to_string());
-                }
-            }
             Action::TogglePause if loaded => player.toggle_pause(),
             Action::Stop if loaded => player.stop(),
             Action::SeekTo(seconds) if loaded => player.seek_to(seconds),
@@ -145,7 +244,8 @@ impl App {
                 let muted = player.state().muted;
                 player.set_muted(!muted);
             }
-            Action::OpenDialog | Action::ToggleFullscreen | Action::ExitFullscreen => {}
+            // Handled above.
+            _ => {}
         }
     }
 }
@@ -161,14 +261,21 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
 
         // Drain events first, so `state()` below is fresh.
+        let mut file_ended = false;
         if let Ok(player) = &mut self.player {
             for event in player.poll_events() {
                 match event {
                     PlayerEvent::Error(text) => self.notice = Some(text),
                     PlayerEvent::FileLoaded => self.notice = None,
-                    PlayerEvent::EndOfFile | PlayerEvent::TracksChanged => {}
+                    PlayerEvent::EndOfFile => file_ended = true,
+                    PlayerEvent::TracksChanged => {}
                 }
             }
+        }
+        if file_ended {
+            // The file finished by itself: play what the playlist says comes next (if anything).
+            let next = self.playlist.on_end_of_file();
+            self.play_selected(next);
         }
         let state = self.player.as_ref().ok().map(Player::state);
 
@@ -191,7 +298,21 @@ impl eframe::App for App {
         if !Self::is_fullscreen(&ctx) {
             egui::Panel::bottom("controls")
                 .exact_size(64.0)
-                .show(ui, |ui| pending.extend(controls::show(ui, state.as_ref(), &mut self.controls)));
+                .show(ui, |ui| {
+                    let info = controls::PlaylistInfo {
+                        has_items: !self.playlist.is_empty(),
+                        shuffle: self.playlist.shuffle(),
+                        repeat: self.playlist.repeat(),
+                        panel_open: self.show_playlist,
+                    };
+                    pending.extend(controls::show(ui, state.as_ref(), &mut self.controls, &info));
+                });
+            if self.show_playlist {
+                egui::Panel::right("playlist")
+                    .default_size(300.0)
+                    .size_range(220.0..=450.0)
+                    .show(ui, |ui| pending.extend(playlist_panel::show(ui, &self.playlist)));
+            }
         } else {
             // Controls hidden (fullscreen): a half-finished seek drag must not fire later.
             self.controls.seek_preview = None;
