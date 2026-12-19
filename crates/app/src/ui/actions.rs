@@ -16,6 +16,8 @@ pub enum Action {
     SubtitleDialog,
     /// Show this subtitle file (loaded from disk).
     LoadSubtitle(PathBuf),
+    /// Show this subtitle file for the video that is being opened (once it has loaded).
+    LoadSubtitleAfterOpen(PathBuf),
     /// `None` = automatic.
     SelectAudio(Option<i64>),
     /// `None` = subtitles off.
@@ -36,6 +38,10 @@ pub enum Action {
     SeekTo(f64),
     SeekBy(f64),
     SetVolume(f64),
+    /// Playback speed (0.25..=4.0).
+    SetSpeed(f64),
+    /// One step faster (`true`) or slower along [`SPEEDS`].
+    StepSpeed(bool),
     VolumeBy(f64),
     ToggleMute,
     ToggleFullscreen,
@@ -49,12 +55,32 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
 ];
 
 /// File extensions of subtitle files (also used to tell a dropped subtitle from a dropped video).
-pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "vtt", "sup"];
+pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "idx", "vtt", "sup"];
 
 pub fn is_subtitle_file(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| SUBTITLE_EXTENSIONS.iter().any(|s| s.eq_ignore_ascii_case(e)))
+}
+
+/// The speeds offered in the Speed menu and stepped through with `[` and `]`.
+pub const SPEEDS: &[f64] = &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
+
+/// The next speed up (`faster`) or down from `current`; stays at the ends.
+pub fn step_speed(current: f64, faster: bool) -> f64 {
+    let eps = 1e-6;
+    if faster {
+        SPEEDS.iter().copied().find(|&s| s > current + eps).unwrap_or(current)
+    } else {
+        SPEEDS.iter().rev().copied().find(|&s| s < current - eps).unwrap_or(current)
+    }
+}
+
+/// `1x`, `1.5x`, `0.25x`.
+pub fn speed_label(speed: f64) -> String {
+    let text = format!("{speed:.2}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    format!("{text}x")
 }
 
 /// Menu text for a track: `"eng - Commentary"`, `"eng"`, `"Commentary"`, or `"Track 3"`.
@@ -66,10 +92,23 @@ pub fn track_label(track: &rust_vp_player::Track) -> String {
         (Some(x), None) | (None, Some(x)) => x.to_owned(),
         (None, None) => format!("Track {}", track.id),
     };
+    let name = shorten(&name, MAX_TRACK_NAME);
     match track.codec.as_deref().filter(|c| !c.is_empty()) {
         Some(codec) => format!("{}: {name} ({codec})", track.id),
         None => format!("{}: {name}", track.id),
     }
+}
+
+/// Longest track name shown in a menu; more would make the menu as wide as the screen.
+const MAX_TRACK_NAME: usize = 60;
+
+/// Cuts `text` to at most `max` characters, ending with an ellipsis when it was cut.
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{}...", cut.trim_end())
 }
 
 /// Where a position fraction (0..=1) lands in a file of `duration` seconds.
@@ -94,7 +133,7 @@ pub fn seek_commit(preview: Option<f32>, pointer_down: bool, duration: f64) -> (
 
 #[cfg(test)]
 mod tests {
-    use super::{fraction_to_seconds, is_subtitle_file, seek_commit, track_label};
+    use super::{fraction_to_seconds, is_subtitle_file, seek_commit, speed_label, step_speed, track_label};
     use rust_vp_player::Track;
     use std::path::Path;
 
@@ -113,12 +152,41 @@ mod tests {
         assert_eq!(track_label(&track(2, Some("eng"), Some("Commentary"), Some("aac"))), "2: eng - Commentary (aac)");
         assert_eq!(track_label(&track(1, Some("fra"), None, None)), "1: fra");
         assert_eq!(track_label(&track(3, None, Some("Director"), None)), "3: Director");
-        assert_eq!(track_label(&track(4, Some(""), Some(""), Some("")), ), "4: Track 4");
+        assert_eq!(track_label(&track(4, Some(""), Some(""), Some(""))), "4: Track 4");
+    }
+
+    #[test]
+    fn a_very_long_track_title_is_cut_short() {
+        let long = "x".repeat(300);
+        let label = track_label(&track(2, Some("eng"), Some(&long), Some("aac")));
+        assert!(label.chars().count() < 90, "{label}");
+        assert!(label.contains("...") && label.ends_with("(aac)"));
+        let accents = track_label(&track(1, None, Some(&"é".repeat(100)), None));
+        assert!(accents.contains("..."), "cutting by characters never splits one");
+    }
+
+    #[test]
+    fn speed_steps_walk_the_list_and_stop_at_the_ends() {
+        assert_eq!(step_speed(1.0, true), 1.25);
+        assert_eq!(step_speed(1.0, false), 0.75);
+        assert_eq!(step_speed(4.0, true), 4.0);
+        assert_eq!(step_speed(0.25, false), 0.25);
+        assert_eq!(step_speed(1.1, true), 1.25, "an odd speed goes to the next one up");
+        assert_eq!(step_speed(1.1, false), 1.0);
+    }
+
+    #[test]
+    fn speeds_read_naturally() {
+        assert_eq!(speed_label(1.0), "1x");
+        assert_eq!(speed_label(1.5), "1.5x");
+        assert_eq!(speed_label(0.25), "0.25x");
+        assert_eq!(speed_label(2.0), "2x");
     }
 
     #[test]
     fn subtitle_files_are_recognised_by_extension_in_any_case() {
         assert!(is_subtitle_file(Path::new("movie.SRT")));
+        assert!(is_subtitle_file(Path::new("movie.idx")));
         assert!(is_subtitle_file(Path::new("a b/movie.en.ass")));
         assert!(!is_subtitle_file(Path::new("movie.mkv")));
         assert!(!is_subtitle_file(Path::new("srt")));

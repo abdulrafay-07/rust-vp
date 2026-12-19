@@ -149,6 +149,12 @@ impl Playlist {
         self.pos = first.map(|_| 0);
     }
 
+    /// Where the part of the play order that has not been played yet begins: after the current
+    /// entry, or (the current one was removed) where its follower now sits.
+    fn boundary(&self) -> usize {
+        self.pos.map(|current| current + 1).or(self.after_removed).unwrap_or(0).min(self.order.len())
+    }
+
     /// Appends files. Returns the index of the first one added.
     pub fn add(&mut self, paths: impl IntoIterator<Item = PathBuf>) -> Option<usize> {
         let first = self.items.len();
@@ -159,7 +165,7 @@ impl Playlist {
         self.ids.extend(&fresh);
         if self.shuffle {
             // Already played entries stay played: the new ones are mixed into what is still to come.
-            let tail_start = self.pos.map_or(0, |p| p + 1);
+            let tail_start = self.boundary();
             self.order.extend(&fresh);
             self.rng.shuffle(&mut self.order[tail_start..]);
         } else {
@@ -226,7 +232,9 @@ impl Playlist {
         self.ids.insert(to, id);
         if !self.shuffle {
             let current = self.current_id();
+            let follower = self.after_removed.and_then(|slot| self.order.get(slot).copied());
             self.order_by_list(current);
+            self.after_removed = follower.and_then(|id| self.order.iter().position(|&x| x == id));
         }
     }
 
@@ -234,13 +242,13 @@ impl Playlist {
     pub fn select(&mut self, index: usize) -> Option<PathBuf> {
         let id = *self.ids.get(index)?;
         let slot = self.order.iter().position(|&x| x == id)?;
+        let boundary = self.boundary();
         self.after_removed = None;
-        if self.shuffle && self.pos.is_none_or(|current| slot > current) {
+        if self.shuffle && slot >= boundary {
             // Not played yet: play it now, and the rest of the round carries on after it.
             self.order.remove(slot);
-            let at = self.pos.map_or(0, |current| current + 1);
-            self.order.insert(at, id);
-            self.pos = Some(at);
+            self.order.insert(boundary, id);
+            self.pos = Some(boundary);
         } else {
             self.pos = Some(slot);
         }
@@ -285,11 +293,15 @@ impl Playlist {
         if n == 0 {
             return None;
         }
-        match self.pos {
-            Some(current) if current > 0 => self.pos = Some(current - 1),
-            Some(_) if self.repeat == Repeat::All => self.pos = Some(n - 1),
-            Some(_) => {}
-            None => self.pos = Some(n - 1),
+        match (self.pos, self.after_removed) {
+            (Some(current), _) if current > 0 => self.pos = Some(current - 1),
+            (Some(_), _) if self.repeat == Repeat::All => self.pos = Some(n - 1),
+            (Some(_), _) => {}
+            // The current entry was removed: back to the one before its place.
+            (None, Some(slot)) if slot > 0 => self.pos = Some((slot - 1).min(n - 1)),
+            (None, Some(_)) if self.repeat == Repeat::All => self.pos = Some(n - 1),
+            (None, Some(_)) => self.pos = Some(0),
+            (None, None) => self.pos = Some(n - 1),
         }
         self.after_removed = None;
         self.current().map(Path::to_path_buf)
@@ -310,6 +322,8 @@ impl Playlist {
             return;
         }
         self.shuffle = on;
+        // A new order: the "where the removed entry's follower is" marker is meaningless now.
+        self.after_removed = None;
         let current = self.current_id();
         if on {
             self.order_shuffled(current);
@@ -604,5 +618,110 @@ mod tests {
         p.move_item(0, 3);
         p.move_item(2, 1);
         assert_eq!(p.current().map(Path::to_path_buf), current);
+    }
+
+    #[test]
+    fn after_removing_the_current_entry_while_shuffling_a_pick_does_not_replay_played_entries() {
+        let mut p = list(&["a", "b", "c", "d", "e"]);
+        p.set_shuffle(true);
+        p.next();
+        p.next();
+        let played: Vec<String> = (0..3).filter_map(|_| p.prev()).map(|f| f.to_string_lossy().into_owned()).collect();
+        assert_eq!(played.len(), 3);
+        // Go forward again to the third entry, then remove it while it is "playing".
+        p.next();
+        p.next();
+        let current = p.current_index().expect("something is current");
+        p.remove(current);
+        // Pick something that has not played yet (whatever is left in the tail).
+        let unplayed = (0..p.items().len()).find(|&i| !played.contains(&p.items()[i].to_string_lossy().into_owned()));
+        if let Some(i) = unplayed {
+            p.select(i);
+        }
+        let mut seen = std::collections::HashSet::new();
+        seen.extend(played.iter().cloned());
+        while let Some(path) = p.next() {
+            assert!(seen.insert(path.to_string_lossy().into_owned()), "{path:?} played twice in one round");
+        }
+    }
+
+    #[test]
+    fn adding_after_removing_the_current_entry_keeps_played_entries_played() {
+        let mut p = list(&["a", "b", "c", "d"]);
+        p.set_shuffle(true);
+        let first = name(p.current().map(Path::to_path_buf)).expect("current");
+        p.next();
+        let current = p.current_index().expect("current");
+        p.remove(current);
+        p.add(files(&["x", "y"]));
+        let mut seen = vec![first.clone()];
+        while let Some(path) = p.next() {
+            seen.push(path.to_string_lossy().into_owned());
+        }
+        assert_eq!(seen.iter().filter(|n| **n == first).count(), 1, "the entry played first is not replayed");
+        assert!(seen.contains(&"x".to_owned()) && seen.contains(&"y".to_owned()));
+    }
+
+    #[test]
+    fn moving_entries_after_removing_the_current_one_keeps_the_follower() {
+        let mut p = list(&["a", "b", "c", "d"]);
+        p.select(1);
+        p.remove(1); // c follows
+        p.move_item(2, 0); // d to the front: [d, a, c]
+        assert_eq!(name(p.next()), Some("c".into()));
+    }
+
+    #[test]
+    fn previous_after_removing_the_current_entry_goes_to_the_one_before_its_place() {
+        let mut p = list(&["a", "b", "c", "d"]);
+        p.select(2);
+        p.remove(2); // [a, b, d], d follows
+        assert_eq!(name(p.prev()), Some("b".into()));
+        let mut p = list(&["a", "b"]);
+        p.select(0);
+        p.remove(0); // [b]
+        assert_eq!(name(p.prev()), Some("b".into()), "nothing before it: the first entry");
+    }
+
+    #[test]
+    fn toggling_shuffle_after_removing_the_current_entry_starts_cleanly() {
+        let mut p = list(&["a", "b", "c"]);
+        p.select(0);
+        p.remove(0);
+        p.set_shuffle(true);
+        assert!(p.next().is_some());
+        p.set_shuffle(false);
+        assert!(p.next().is_some());
+    }
+
+    #[test]
+    fn removing_the_waiting_follower_itself_moves_the_wait_on() {
+        let mut p = list(&["a", "b", "c", "d"]);
+        p.select(1);
+        p.remove(1); // [a, c, d], c follows
+        p.remove(1); // c itself goes: d follows now
+        assert_eq!(name(p.next()), Some("d".into()));
+    }
+
+    #[test]
+    fn removing_from_an_empty_or_out_of_range_position_is_harmless() {
+        let mut p = Playlist::new(3);
+        p.remove(0);
+        let mut p = list(&["a"]);
+        p.remove(5);
+        assert_eq!(p.items().len(), 1);
+    }
+
+    #[test]
+    fn the_shuffle_history_is_exactly_what_was_played() {
+        let mut p = list(&["a", "b", "c", "d", "e"]);
+        p.set_shuffle(true);
+        let first = name(p.current().map(Path::to_path_buf));
+        let second = name(p.next());
+        let third = name(p.next());
+        assert_eq!(name(p.prev()), second);
+        assert_eq!(name(p.prev()), first);
+        assert_eq!(name(p.next()), second);
+        assert_eq!(name(p.next()), third);
     }
 }

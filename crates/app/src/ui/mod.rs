@@ -53,6 +53,10 @@ pub struct App {
     audio: Vec<Track>,
     subtitles: Vec<Track>,
     hardware: Option<String>,
+    /// "Automatic" was chosen for the audio; reset for every new file.
+    audio_auto: bool,
+    /// A subtitle file dropped together with a video: loaded once that video has loaded.
+    pending_subtitle: Option<PathBuf>,
 }
 
 /// How often the position of the playing file is remembered.
@@ -100,6 +104,8 @@ impl App {
             audio: Vec::new(),
             subtitles: Vec::new(),
             hardware: None,
+            audio_auto: true,
+            pending_subtitle: None,
             settings,
         };
         app.playlist.set_shuffle(app.settings.shuffle);
@@ -232,10 +238,13 @@ impl App {
         ctx.input(|i| {
             let (subtitles, media): (Vec<PathBuf>, Vec<PathBuf>) =
                 i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).partition(|p| is_subtitle_file(p));
-            // A dropped subtitle file belongs to the video that is playing, not in the playlist.
-            out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitle));
-            if !media.is_empty() {
+            // A dropped subtitle file belongs to a video, not in the playlist. Dropped together with
+            // videos, it goes to the new video, once that has loaded.
+            if media.is_empty() {
+                out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitle));
+            } else {
                 out.push(Action::OpenFiles(media));
+                out.extend(subtitles.into_iter().take(1).map(Action::LoadSubtitleAfterOpen));
             }
         });
         if ctx.egui_wants_keyboard_input() {
@@ -249,6 +258,9 @@ impl App {
             if i.key_pressed(egui::Key::ArrowUp) { out.push(Action::VolumeBy(VOLUME_STEP)); }
             if i.key_pressed(egui::Key::ArrowDown) { out.push(Action::VolumeBy(-VOLUME_STEP)); }
             if i.key_pressed(egui::Key::M) { out.push(Action::ToggleMute); }
+            if i.key_pressed(egui::Key::OpenBracket) { out.push(Action::StepSpeed(false)); }
+            if i.key_pressed(egui::Key::CloseBracket) { out.push(Action::StepSpeed(true)); }
+            if i.key_pressed(egui::Key::Equals) { out.push(Action::SetSpeed(1.0)); }
             if i.key_pressed(egui::Key::N) { out.push(Action::Next); }
             if i.key_pressed(egui::Key::P) { out.push(Action::Prev); }
             if i.key_pressed(egui::Key::L) { out.push(Action::TogglePlaylistPanel); }
@@ -282,6 +294,10 @@ impl App {
                 return;
             }
             Action::SubtitleDialog => return self.start_dialog(ctx, DialogKind::Subtitle),
+            Action::LoadSubtitleAfterOpen(path) => {
+                self.pending_subtitle = Some(path);
+                return;
+            }
             Action::OpenDialog => return self.start_dialog(ctx, DialogKind::Open),
             Action::AddDialog => return self.start_dialog(ctx, DialogKind::Add),
             Action::TogglePlaylistPanel => {
@@ -345,6 +361,7 @@ impl App {
         let loaded = player.state().file.is_some();
         match action {
             Action::SelectAudio(id) if loaded => {
+                self.audio_auto = id.is_none();
                 player.select_audio(id);
                 self.audio = player.audio_tracks();
             }
@@ -356,6 +373,11 @@ impl App {
                 if let Err(error) = player.add_subtitle_file(&path) {
                     self.notice = Some(error.to_string());
                 }
+            }
+            Action::SetSpeed(speed) => player.set_speed(speed),
+            Action::StepSpeed(faster) => {
+                let speed = player.state().speed;
+                player.set_speed(actions::step_speed(speed, faster));
             }
             Action::TogglePause if loaded => player.toggle_pause(),
             Action::Stop if loaded => player.stop(),
@@ -425,9 +447,15 @@ impl eframe::App for App {
         if file_loaded {
             self.notice = None;
             self.opening = None;
+            self.audio_auto = true;
             if let Ok(player) = &mut self.player {
                 self.loaded_file = player.state().file.map(|f| f.to_string_lossy().into_owned());
                 // Carry on where the file was left off last time, if this is that file.
+                if let Some(path) = self.pending_subtitle.take()
+                    && let Err(error) = player.add_subtitle_file(&path)
+                {
+                    self.notice = Some(error.to_string());
+                }
                 let loaded = self.loaded_file.as_deref();
                 if let Some((_, seconds)) = self.pending_resume.take_if(|(name, _)| loaded == Some(name.as_str())) {
                     player.seek_to(seconds);
@@ -475,7 +503,7 @@ impl eframe::App for App {
 
         if !Self::is_fullscreen(&ctx) {
             egui::Panel::bottom("controls")
-                .exact_size(64.0)
+                .resizable(false)
                 .show(ui, |ui| {
                     let info = controls::PlaylistInfo {
                         has_items: !self.playlist.is_empty(),
@@ -483,6 +511,7 @@ impl eframe::App for App {
                         repeat: self.playlist.repeat(),
                         panel_open: self.show_playlist,
                         recent: &self.settings.recent,
+                        audio_auto: self.audio_auto,
                         audio: &self.audio,
                         subtitles: &self.subtitles,
                         hardware: self.hardware.as_deref(),
