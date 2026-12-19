@@ -751,8 +751,13 @@ unsafe fn node_text(node: &RawNode) -> Option<String> {
 /// # Safety
 /// As for [`parse_track_list`].
 unsafe fn node_int(node: &RawNode) -> Option<i64> {
-    // SAFETY: the format says which union member is set.
-    (node.format == FORMAT_INT64).then(|| unsafe { node.value.int64 })
+    if node.format == FORMAT_INT64 {
+        // SAFETY: the format says the union holds an integer. (An `if`, not `then_some`: that
+        // would read the member even when the node holds something else.)
+        Some(unsafe { node.value.int64 })
+    } else {
+        None
+    }
 }
 
 /// The value of a yes/no node; anything else counts as "no".
