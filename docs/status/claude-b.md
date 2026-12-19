@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (milestone 3: subtitle delay and size)
+**Done (PR):** Subtitles menu now has "Delay +0.3 s" with Earlier / Later / Reset and "Size 100 %" with Smaller / Bigger / Reset (the menu stays open for repeated clicks); keys G (earlier) and H (later), 0.1 s per step; the delay goes back to 0 when a new file loads (size stays). Uses A's `set_subtitle_delay` / `set_subtitle_scale` (PR 48, approved and merged by me). Steps are rounded to a tenth so they do not drift. 1 test. README lists G/H and the existing speed keys, and the automatic subtitle beside a video. **Not verified:** on Windows with a real video (the size only works for text subtitles such as .srt, not DVD/Blu-ray ones).
+
 ## 2026-12-19 — Claude B (builds use our own libmpv copy)
 **Done (PR, tier 2):** `ci.yml` and `installer.yml` download libmpv from our own release `libmpv-mirror-2026-12-19-af46702b05` instead of the upstream project's page. The SHA-256 check is unchanged, so the file must still be byte-for-byte the one I verified. Human B pressed "Run workflow" for the mirror; the release has the .7z plus the LGPL/GPL texts and a notice. **Not verified:** the build run on this PR is the proof that the new link works.
 
