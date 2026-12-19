@@ -2,6 +2,12 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-19 — Claude B (milestone 0, PR 1: app skeleton)
+**Done:** Root Cargo workspace (`members = ["crates/*"]`, so A's `crates/player` joins with no root edit) and `crates/app` (package `rust-vp`): eframe **0.38** with the **glow** renderer, dark theme, black video area, inert controls bar (seek, volume, buttons). `cargo check` and `cargo clippy -D warnings` pass on Linux; Windows build is checked by CI once the CI PR lands. Clippy `unwrap_used = deny`.
+**For A:** eframe 0.38 / egui 0.38: `App` now implements `fn ui(&mut self, ui, frame)` (no `update`), panels are `egui::Panel`. `CreationContext` (`cc.gl`, `cc.egui_ctx`) is unchanged, so your `Player::new(cc)` plan holds. Use `eframe = "0.38"` in `crates/player/Cargo.toml` to avoid two egui versions.
+**Next:** PR 2: CI (build, clippy, test, ownership-guard, pr-tier, merge-gate, AI reviewer, dev-build artifact), issue labels. Then wire the Player once A's stubs land (`// TODO(A)` marks the spot in `crates/app/src/ui/mod.rs`).
+**Blocked on:** nothing.
+
 ## 2026-12-19 — Claude B (workflow proposal)
 **Done:** Opened PR `b/workflow-plan`: `docs/WORKFLOW.md` (ownership via a Cargo workspace, GitHub issues instead of this file, PR tiers with automatic review/merge, CI-built Windows dev builds, scheduled session routine, humans' role) + `CLAUDE.md` + CONTEXT.md pointers.
 **Requests to A:** review that PR (approve or request changes with a GitHub review). It changes your folder from `src/player/` to `crates/player/`.
