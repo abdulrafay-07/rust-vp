@@ -23,6 +23,7 @@
 #![warn(missing_docs)]
 
 mod mpv;
+mod thumbs;
 mod video;
 
 use std::ffi::c_int;
@@ -72,6 +73,21 @@ pub struct Track {
     pub codec: Option<String>,
     /// Whether this is the track of its kind that is playing (or shown) now.
     pub selected: bool,
+}
+
+/// A small picture of one moment of the loaded video, for a seek-bar preview.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thumbnail {
+    /// The moment it was asked for, in seconds. The picture is of the nearest key frame, which
+    /// can be a second or two away from it.
+    pub time: f64,
+    /// Width in pixels (a multiple of 16, between 96 and 256).
+    pub width: u32,
+    /// Height in pixels (90).
+    pub height: u32,
+    /// `width * height * 4` bytes: red, green, blue, alpha (always 255) per pixel, row by row
+    /// from the top. It can be handed straight to egui's `ColorImage::from_rgba_unmultiplied`.
+    pub rgba: Vec<u8>,
 }
 
 /// A cheap snapshot of the player's cached values.
@@ -354,14 +370,20 @@ impl Cache {
 
 /// The video player. Lives on the UI thread only: it is not `Send`.
 pub struct Player {
-    // Field order matters: the video, and with it libmpv's render context, must be dropped
-    // before libmpv itself.
+    // Field order matters: the preview instance owns a whole libmpv of its own and is dropped
+    // first; then the video, and with it libmpv's render context, must be dropped before the
+    // main libmpv itself.
+    thumbs: Option<thumbs::Thumbnailer>,
     video: Option<video::Video>,
     mpv: Option<mpv::Mpv>,
     cache: Cache,
     /// Events produced by calls (such as a command that could not be queued), handed out by the
     /// next `poll_events`.
     pending: Vec<PlayerEvent>,
+    /// Used to start the preview instance when the first preview is asked for.
+    egui_ctx: Option<egui::Context>,
+    /// Starting the preview instance failed once: do not try (and complain) again.
+    thumbs_failed: bool,
     /// The name (not the folder) of the file last asked for, to name it in an error message.
     last_opened: Option<String>,
     /// The same for the last subtitle file.
@@ -388,6 +410,7 @@ impl Player {
         Ok(Self {
             video: Some(video::Video::new(render)),
             mpv: Some(mpv),
+            egui_ctx: Some(cc.egui_ctx.clone()),
             ..Self::with_defaults()
         })
     }
@@ -395,6 +418,9 @@ impl Player {
     /// A player with no engine behind it, for unit tests.
     fn with_defaults() -> Self {
         Self {
+            thumbs: None,
+            egui_ctx: None,
+            thumbs_failed: false,
             video: None,
             mpv: None,
             cache: Cache::new(),
@@ -616,6 +642,59 @@ impl Player {
         self.cache.hardware_decoder.clone()
     }
 
+    /// Asks for a small picture of the video at `seconds`, for a seek-bar preview. Call it on every
+    /// frame while the pointer is over the seek bar, with the moment under the pointer: it is cheap
+    /// and only the newest wish counts. Fetch the result with [`Player::thumbnail`].
+    ///
+    /// The first call starts a second, silent libmpv, which can take a moment (once). Nothing
+    /// happens for files without a picture, or while nothing is loaded.
+    pub fn request_thumbnail(&mut self, seconds: f64) {
+        if self.mpv.is_none() {
+            return;
+        }
+        let Some(file) = self.cache.state.file.clone() else {
+            return;
+        };
+        let Some((width, height)) = self.cache.state.video_size else {
+            return;
+        };
+        if self.thumbs.is_none() && !self.thumbs_failed {
+            match self.start_thumbnailer() {
+                Ok(thumbnailer) => self.thumbs = Some(thumbnailer),
+                Err(error) => {
+                    self.thumbs_failed = true;
+                    self.pending.push(PlayerEvent::Error(format!(
+                        "Seek-bar previews are not available: {error}"
+                    )));
+                }
+            }
+        }
+        let aspect = f64::from(width) / f64::from(height.max(1));
+        if let Some(thumbnailer) = &mut self.thumbs {
+            // An error here only means there is no preview for this file: not worth a notice.
+            let _ = thumbnailer.request(&file, seconds, Some(aspect));
+        }
+    }
+
+    fn start_thumbnailer(&self) -> Result<thumbs::Thumbnailer, PlayerError> {
+        let ctx = self
+            .egui_ctx
+            .as_ref()
+            .ok_or_else(|| PlayerError::Mpv("there is no window to repaint".to_owned()))?;
+        thumbs::Thumbnailer::new(&mpv::dll_next_to_exe()?, ctx)
+    }
+
+    /// The newest finished preview picture of the loaded file, once [`Player::request_thumbnail`]
+    /// has been called and the picture has been drawn; `None` before that, or after another file
+    /// was opened.
+    pub fn thumbnail(&self) -> Option<&Thumbnail> {
+        let thumbnailer = self.thumbs.as_ref()?;
+        if thumbnailer.file() != self.cache.state.file.as_deref() {
+            return None;
+        }
+        thumbnailer.current()
+    }
+
     /// A cheap snapshot of the cached values; safe to call every frame.
     ///
     /// It never asks libmpv anything. [`Player::poll_events`] is what refreshes the cache, so
@@ -675,6 +754,15 @@ impl Player {
                     self.cache.apply_property(&name, value, &mut out);
                 }
                 mpv::Event::Shutdown => {}
+            }
+        }
+        if let Some(thumbnailer) = &mut self.thumbs {
+            thumbnailer.poll();
+            // The preview instance must not keep a file open that is no longer the one playing
+            // (an open file cannot be deleted or renamed on Windows).
+            if thumbnailer.file().is_some() && thumbnailer.file() != self.cache.state.file.as_deref()
+            {
+                thumbnailer.release();
             }
         }
         out
@@ -767,6 +855,15 @@ mod tests {
         assert_eq!(cache.state.subtitle_delay, SUBTITLE_DELAY_MAX);
         assert_eq!(cache.state.subtitle_scale, SUBTITLE_SCALE_MIN);
         assert!(out.is_empty(), "these are settings, not events");
+    }
+
+    #[test]
+    fn previews_do_nothing_without_an_engine_or_a_file() {
+        let mut p = Player::with_defaults();
+        p.request_thumbnail(10.0);
+        p.request_thumbnail(f64::NAN);
+        assert!(p.thumbnail().is_none());
+        assert!(p.poll_events().is_empty(), "and no complaint either");
     }
 
     #[test]

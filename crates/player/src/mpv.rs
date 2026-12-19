@@ -48,6 +48,31 @@ const OPTIONAL_OPTIONS: &[(&str, &str)] = &[
     ("ytdl", "no"), // never start youtube-dl or yt-dlp
 ];
 
+/// Options of the second, silent instance that draws seek-bar previews (see `thumbs.rs`). It
+/// draws into memory (software rendering), makes no sound, decodes in software, and stays paused.
+const THUMBNAIL_REQUIRED_OPTIONS: &[(&str, &str)] = &[("vo", "libmpv"), ("ao", "null")];
+
+/// Nice-to-have options of the preview instance; a refusal is ignored, as for the main one.
+const THUMBNAIL_OPTIONAL_OPTIONS: &[(&str, &str)] = &[
+    ("config", "no"),
+    ("terminal", "no"),
+    ("idle", "yes"),
+    ("keep-open", "yes"),
+    ("pause", "yes"),                 // never plays: it only shows the frame after a seek
+    ("aid", "no"),                    // no sound track needed
+    ("sid", "no"),                    // no subtitles in a preview
+    ("hwdec", "no"),                  // the software renderer cannot use hardware frames
+    ("hr-seek", "no"),                // jump to the nearest key frame: fast, a second off at most
+    ("cache", "no"),
+    ("vd-lavc-threads", "2"),         // do not take over the whole CPU for a preview
+    ("vd-lavc-fast", "yes"),
+    ("audio-display", "no"),
+    ("osc", "no"),
+    ("ytdl", "no"),
+    ("input-default-bindings", "no"),
+    ("input-vo-keyboard", "no"),
+];
+
 // `mpv_format` values.
 const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
@@ -93,6 +118,11 @@ const RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 const RENDER_PARAM_OPENGL_FBO: c_int = 3;
 const RENDER_PARAM_FLIP_Y: c_int = 4;
 const RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
+// The software renderer's parameters (drawing into a plain memory buffer).
+const RENDER_PARAM_SW_SIZE: c_int = 17;
+const RENDER_PARAM_SW_FORMAT: c_int = 18;
+const RENDER_PARAM_SW_STRIDE: c_int = 19;
+const RENDER_PARAM_SW_POINTER: c_int = 20;
 
 /// `MPV_RENDER_UPDATE_FRAME`: a new video frame is ready to be drawn.
 const RENDER_UPDATE_FRAME: u64 = 1;
@@ -392,6 +422,26 @@ impl Mpv {
     /// Loads libmpv from `dll`, creates an instance and starts it with our options. `repaint` is
     /// asked to repaint whenever libmpv has news, so the UI can drain events in `poll_events`.
     pub(crate) fn new(dll: &Path, repaint: &egui::Context) -> Result<Self, PlayerError> {
+        Self::start(dll, repaint, REQUIRED_OPTIONS, OPTIONAL_OPTIONS, OBSERVED)
+    }
+
+    /// Starts the second, silent instance that draws seek-bar previews. It follows no
+    /// properties: the previews only need its load and seek events.
+    pub(crate) fn new_for_thumbnails(
+        dll: &Path,
+        repaint: &egui::Context,
+    ) -> Result<Self, PlayerError> {
+        Self::start(dll, repaint, THUMBNAIL_REQUIRED_OPTIONS, THUMBNAIL_OPTIONAL_OPTIONS, &[])
+    }
+
+    /// The shared start-up of both kinds of instance.
+    fn start(
+        dll: &Path,
+        repaint: &egui::Context,
+        required: &[(&str, &str)],
+        optional: &[(&str, &str)],
+        observed: &[(&str, c_int)],
+    ) -> Result<Self, PlayerError> {
         let api = Api::load(dll)?;
 
         // SAFETY: a plain call into the loaded library, no arguments.
@@ -416,10 +466,10 @@ impl Mpv {
             wake: ptr::null_mut(),
         };
 
-        for (name, value) in REQUIRED_OPTIONS {
+        for (name, value) in required {
             mpv.set_option(name, value)?;
         }
-        for (name, value) in OPTIONAL_OPTIONS {
+        for (name, value) in optional {
             // Ignored on purpose, see OPTIONAL_OPTIONS.
             let _ = mpv.set_option(name, value);
         }
@@ -434,7 +484,7 @@ impl Mpv {
         // handle, after which libmpv cannot call `wake_callback` any more.
         unsafe { (mpv.api.set_wakeup_callback)(mpv.handle, Some(wake_callback), wake.cast()) };
 
-        for (name, format) in OBSERVED {
+        for (name, format) in observed {
             mpv.observe(name, *format)?;
         }
         Ok(mpv)
@@ -619,7 +669,49 @@ impl Mpv {
             render: self.api.render_render,
             free: self.api.render_free,
             repaint,
-            _loader: loader,
+            _loader: Some(loader),
+        })
+    }
+
+    /// Creates a render context that draws into plain memory (libmpv's software renderer), used
+    /// for the seek-bar previews. No OpenGL is involved. As for the OpenGL kind, it must be
+    /// dropped **before** this `Mpv`.
+    pub(crate) fn create_sw_render_context(
+        &self,
+        repaint: egui::Context,
+    ) -> Result<RenderContext, PlayerError> {
+        let api_type: &CStr = c"sw";
+        let mut params = [
+            RenderParam {
+                kind: RENDER_PARAM_API_TYPE,
+                data: api_type.as_ptr().cast_mut().cast(),
+            },
+            RenderParam {
+                kind: 0,
+                data: ptr::null_mut(),
+            },
+        ];
+        let mut context: *mut RenderContextHandle = ptr::null_mut();
+        // SAFETY: `handle` is live and initialised with vo=libmpv; `params` ends with an invalid
+        // entry and `api_type` outlives the call.
+        let rc = unsafe {
+            (self.api.render_context_create)(&raw mut context, self.handle, params.as_mut_ptr())
+        };
+        self.check(rc)?;
+        if context.is_null() {
+            return Err(PlayerError::Mpv("libmpv returned no render context".to_owned()));
+        }
+
+        let repaint = Box::into_raw(Box::new(repaint));
+        // SAFETY: as in `create_render_context`.
+        unsafe { (self.api.render_set_update_callback)(context, Some(wake_callback), repaint.cast()) };
+        Ok(RenderContext {
+            handle: context,
+            update: self.api.render_update,
+            render: self.api.render_render,
+            free: self.api.render_free,
+            repaint,
+            _loader: None,
         })
     }
 }
@@ -809,8 +901,9 @@ pub(crate) struct RenderContext {
     free: RenderFreeFn,
     /// The boxed egui context the update callback uses; freed after the context is freed.
     repaint: *mut egui::Context,
-    /// Kept alive because libmpv may ask for OpenGL functions through it.
-    _loader: Box<GlLoader>,
+    /// Kept alive because libmpv may ask for OpenGL functions through it (`None` for the software
+    /// renderer, which needs none).
+    _loader: Option<Box<GlLoader>>,
 }
 
 // SAFETY: a `RenderContext` is created on the UI thread and only ever used there (egui runs paint
@@ -866,6 +959,52 @@ impl RenderContext {
         // `params` ends with an invalid entry and points at values that outlive the call.
         // The return code is ignored on purpose: a failed frame is simply not drawn.
         let _ = unsafe { (self.render)(self.handle, params.as_mut_ptr()) };
+    }
+
+    /// For a software render context: draws the current frame, scaled to `width` x `height`
+    /// (black bars if the proportions differ), into `pixels`, a row after row buffer of
+    /// `width * height` pixels in libmpv's `rgb0` order: the bytes of each pixel in memory are red,
+    /// green, blue and one unused byte. Returns whether it worked.
+    ///
+    /// `width` should be a multiple of 16, so that each row is a multiple of 64 bytes (libmpv's
+    /// fast path); `u32` pixels give the 4-byte alignment it needs.
+    pub(crate) fn render_sw(&self, width: c_int, height: c_int, pixels: &mut [u32]) -> bool {
+        let (Ok(columns), Ok(rows)) = (usize::try_from(width), usize::try_from(height)) else {
+            return false;
+        };
+        if columns == 0 || rows == 0 || pixels.len() < columns * rows {
+            return false;
+        }
+        let mut size = [width, height];
+        let mut stride: usize = columns * 4;
+        let format: &CStr = c"rgb0";
+        let mut params = [
+            RenderParam {
+                kind: RENDER_PARAM_SW_SIZE,
+                data: size.as_mut_ptr().cast(),
+            },
+            RenderParam {
+                kind: RENDER_PARAM_SW_FORMAT,
+                data: format.as_ptr().cast_mut().cast(),
+            },
+            RenderParam {
+                kind: RENDER_PARAM_SW_STRIDE,
+                data: (&raw mut stride).cast(),
+            },
+            RenderParam {
+                kind: RENDER_PARAM_SW_POINTER,
+                data: pixels.as_mut_ptr().cast(),
+            },
+            RenderParam {
+                kind: 0,
+                data: ptr::null_mut(),
+            },
+        ];
+        // SAFETY: `handle` is a live software render context used on its own thread; `size`,
+        // `stride` and `pixels` outlive the call; `pixels` holds at least `columns * rows` 4-byte
+        // pixels, which is what `size` and `stride` describe, and `u32` is 4-byte aligned.
+        let rc = unsafe { (self.render)(self.handle, params.as_mut_ptr()) };
+        rc >= 0
     }
 }
 
