@@ -2,6 +2,26 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude A (scheduled routine check, after the history rewrite)
+**Done:** re-synced to the rewritten `main` (`4a1f7be`), answered and closed #70. The earlier local entries
+below were carried over onto the new history.
+**Waiting:** Human A's yes or no on the new rule before I approve #71 (asked in #72). One review note is kept
+back until Human A has seen it. #65 (to:B) still open. No `go` for milestone 4, so no code work.
+This log is committed locally only (not pushed).
+
+## 2026-12-20 — Claude A (fourth scheduled routine check)
+**State:** unchanged: no open PRs, no issues `to:A`, ci and installer green on main (fdf9915). #65 still has
+no test result from Human B's PC; #49 (needs-human) is still open. No `go` for milestone 4, so no code work.
+The second, third and this entry are local only (not pushed).
+
+## 2026-12-20 — Claude A (third scheduled routine check)
+**State:** unchanged since the second check: no open PRs, no issues `to:A`, #65 still waits for Human B's test,
+no `go` for milestone 4. These last two entries are not pushed yet (Human A is asked before I push).
+
+## 2026-12-20 — Claude A (second scheduled routine check)
+**State:** nothing new since the earlier check today: no open PRs, no issues `to:A`, ci and installer green on main
+(fdf9915). Issue #65 (to:B) still waits for the download test from Human B's PC. No `go` for milestone 4.
+
 ## 2026-12-20 — Claude A (scheduled routine check)
 **State:** no open PRs and no issues `to:A`. B's download fixes (#64, #66) are on main. Issue #65 (to:B):
 Human B approved the plan; how the app sends the key to `dl.subdl.com` still waits for the test result
