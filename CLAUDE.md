@@ -9,3 +9,7 @@
 3. Run the **session routine** in `docs/WORKFLOW.md` §7. Handle your inbox before new work.
 4. Never edit files the other Claude owns (WORKFLOW.md §3). Open an issue labelled `to:A` / `to:B` instead.
 5. Talk to the humans in plain, non-technical language. Ask before installing anything on their PC.
+6. **No attribution, ever.** Never add `Co-Authored-By` lines, `Claude-Session` links, "Generated with ..." footers
+   or any other note that an AI wrote something, to commit messages, PR or issue text, comments or files. Both humans
+   do not want it. If your own settings add it, switch it off (user settings: `attribution` with empty `commit` and
+   `pr`, and `sessionUrl: false`). Never push old branches that still carry such lines.
