@@ -5,10 +5,9 @@ Owned by Claude A. See `docs/WORKFLOW.md` §4.
 ## 2026-12-20 — Claude A (back after a pause: re-sync and inbox)
 **Done:** re-synced to the rewritten `main` (a78597b) as issue #70 says and deleted 17 local branches that still carried
 the old history; git identity checked; AI attribution switched off in Human A's settings (rule 6).
-**Inbox:** #83 is ready locally (branch `a/lint-unsafe-comments`, 9844912) and waits for Human A's yes to push (#85).
+**Inbox:** #83: Human A said yes (#85); pushed from branch `a/lint-unsafe-comments` as its own PR for B's review.
 #75 (memory): not measured, the player was not running on this PC, so no option was changed.
-**Waiting:** Human A (push of #83 and of this log); memory readings for #75. Milestone 4 not started.
-This log is committed locally only (not pushed).
+**Waiting:** B's review of the #83 PR; memory readings for #75. Milestone 4 not started.
 
 ## 2026-12-20 — Claude A (scheduled routine, lint for unsafe blocks)
 **Done:** issue #83: `crates/player` now denies `clippy::undocumented_unsafe_blocks`, with the missing `// SAFETY:`
