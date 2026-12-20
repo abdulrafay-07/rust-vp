@@ -366,9 +366,10 @@ pub fn normalize_subtitle(extension: &str, data: Vec<u8>) -> Result<Vec<u8>, Str
     }
     let text = if data.starts_with(&[0xFF, 0xFE]) || data.starts_with(&[0xFE, 0xFF]) {
         let little = data.starts_with(&[0xFF, 0xFE]);
-        let units: Vec<u16> = data[2..]
-            .chunks_exact(2)
-            .map(|pair| if little { u16::from_le_bytes([pair[0], pair[1]]) } else { u16::from_be_bytes([pair[0], pair[1]]) })
+        // Pairs of bytes after the two-byte mark; a stray last byte is ignored.
+        let units: Vec<u16> = (2..data.len().saturating_sub(1))
+            .step_by(2)
+            .map(|at| if little { u16::from_le_bytes([data[at], data[at + 1]]) } else { u16::from_be_bytes([data[at], data[at + 1]]) })
             .collect();
         String::from_utf16_lossy(&units).into_bytes()
     } else {
