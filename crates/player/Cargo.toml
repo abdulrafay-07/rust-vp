@@ -14,6 +14,8 @@ eframe = { version = "0.38", default-features = false, features = ["glow"] }
 # Opens libmpv-2.dll at run time (see src/mpv.rs). We use our own thin binding instead of the
 # `libmpv2` crate: no LGPL crate linked into the program and no mpv.lib import library to build.
 libloading = "0.9"
+# The program window's handle, to make the video's child window inside it.
+raw-window-handle = "0.6"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"

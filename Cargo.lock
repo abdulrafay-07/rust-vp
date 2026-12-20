@@ -2091,6 +2091,7 @@ dependencies = [
  "eframe",
  "egui",
  "libloading 0.9.1",
+ "raw-window-handle",
 ]
 
 [[package]]
