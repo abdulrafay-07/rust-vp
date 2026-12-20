@@ -2,6 +2,17 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude A (memory use, issue #75)
+**Measured** (Human A's PC, NVIDIA card, a 4K movie playing). In the app before the change: about 680 MB working set
+(596 MB in Task Manager), 2470 MB committed, 1850 MB graphics memory; VLC on the same file: 260 / 276 / 880 MB.
+A temporary harness with the same libmpv (`vo=gpu`, Direct3D, because it crashed with OpenGL; added memory over the
+empty process, RAM / committed / graphics): `d3d11va` without copy 235 / 485 / 985, `d3d11va-copy` 450 / 721 / 948,
+`nvdec-copy` 519 / 1808 / 1304, no hardware decoding 940 / 1169 / 246. No dropped frames. The read-ahead cache was
+not the cause.
+**Done (PR):** the main instance asks for `d3d11va-copy` first and falls back to `auto-safe`.
+**Not verified:** the effect in the app itself (OpenGL, render API). Measure again with the next build from `main` and
+undo this if it is no better. Copying frames costs some processor time; weaker PCs are untested.
+
 ## 2026-12-20 — Claude A (back after a pause: re-sync and inbox)
 **Done:** re-synced to the rewritten `main` (a78597b) as issue #70 says and deleted 17 local branches that still carried
 the old history; git identity checked; AI attribution switched off in Human A's settings (rule 6).

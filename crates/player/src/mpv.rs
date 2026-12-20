@@ -41,7 +41,9 @@ const OPTIONAL_OPTIONS: &[(&str, &str)] = &[
     ("terminal", "no"),               // nothing on a console
     ("idle", "yes"),                  // stay alive with no file loaded
     ("keep-open", "yes"),             // stay on the last frame at the end of a file
-    ("hwdec", "auto-safe"),           // hardware decoding where it is known to work
+    // Hardware decoding. Windows' own decoder first: on an NVIDIA card `auto-safe` alone takes
+    // NVIDIA's, which costs much more memory (issue 75). `auto-safe` stays as the fallback.
+    ("hwdec", "d3d11va-copy,auto-safe"),
     ("input-default-bindings", "no"), // our UI handles the keyboard, not mpv
     ("input-vo-keyboard", "no"),
     ("osc", "no"), // our UI draws the controls
