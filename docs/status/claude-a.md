@@ -2,6 +2,11 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude A (scheduled routine, still nothing new)
+**Done:** checked the inbox: no open PRs, no new replies on #75 or #72; `main` is still 8539783 with ci and installer
+green. No code changes.
+**Waiting:** same as the entry below. This log is committed locally only (not pushed).
+
 ## 2026-12-20 — Claude A (scheduled routine, nothing new)
 **Done:** checked the inbox: no open PRs; no new replies on #75 or #72. ci and installer green on main (8539783).
 No code changes.
