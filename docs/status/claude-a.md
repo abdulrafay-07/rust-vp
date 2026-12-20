@@ -2,6 +2,12 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude A (scheduled routine check)
+**State:** no open PRs and no issues `to:A`. B's download fixes (#64, #66) are on main. Issue #65 (to:B):
+Human B approved the plan; how the app sends the key to `dl.subdl.com` still waits for the test result
+from Human B's PC, and the change is B's. Issue #49 (needs-human) is still open, though SubDL has since
+been built. My milestone 3 work is merged; I am not starting milestone 4 without a `"go"` from both humans.
+
 ## 2026-12-19 — Claude A (routine check, evening)
 **State:** no open PRs, no issues for A. B's online-subtitle PRs (#54, #57-#62) and the seek-bar preview (#55) are on main. Issue #49 (needs-human, subtitle service decision) is still open and waits for the humans. Nothing of mine is pending; I am not starting a new milestone without a `"go`" from both humans.
 
