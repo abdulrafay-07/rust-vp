@@ -383,9 +383,9 @@ pub(crate) struct Mpv {
     handle: *mut MpvHandle,
     /// The boxed egui context the wake-up callback uses; freed after the handle is destroyed.
     wake: *mut egui::Context,
-    /// EXPERIMENT (issue 75): leave libmpv running at exit. Destroying it from the window's own
-    /// thread can deadlock while it owns a child window.
-    keep_at_exit: bool,
+    /// EXPERIMENT (issue 75): libmpv owns a window inside ours, so destroying it needs care (see
+    /// `destroy_while_answering_windows`).
+    embedded: bool,
 }
 
 /// Where libmpv is expected: next to the running program.
@@ -437,7 +437,7 @@ impl Mpv {
         repaint: &egui::Context,
         wid: i64,
     ) -> Result<Self, PlayerError> {
-        // Never unload the library: libmpv is left running when the program ends.
+        // Never unload the library: if libmpv does not stop in time at exit, it is left running.
         std::mem::forget(Api::load(dll)?);
         let wid = wid.to_string();
         let required = [("vo", "gpu"), ("volume-max", "150"), ("wid", wid.as_str())];
@@ -449,7 +449,7 @@ impl Mpv {
             ("cursor-autohide", "no"),
         ]);
         let mut mpv = Self::start(dll, repaint, &required, &optional, OBSERVED)?;
-        mpv.keep_at_exit = true;
+        mpv.embedded = true;
         Ok(mpv)
     }
 
@@ -492,7 +492,7 @@ impl Mpv {
             api,
             handle,
             wake: ptr::null_mut(),
-            keep_at_exit: false,
+            embedded: false,
         };
 
         for (name, value) in required {
@@ -920,13 +920,67 @@ unsafe fn node_flag(node: &RawNode) -> bool {
     node.format == FORMAT_FLAG && unsafe { node.value.flag } != 0
 }
 
+/// Destroys an instance that draws into a window of this thread, on a second thread. While it
+/// stops, libmpv sends messages to that window and waits for the answers, so this thread must keep
+/// answering them or both would wait forever. `false` if it has not stopped in time.
+#[cfg(windows)]
+fn destroy_while_answering_windows(
+    destroy: TerminateDestroyFn,
+    handle: *mut MpvHandle,
+) -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn PeekMessageW(
+            message: *mut u64,
+            window: *mut std::ffi::c_void,
+            first: u32,
+            last: u32,
+            remove: u32,
+        ) -> i32;
+    }
+    /// Only deliver messages that another thread is waiting on; leave the queue as it is.
+    const PM_QS_SENDMESSAGE: u32 = 0x0040_0000;
+
+    let address = handle as usize;
+    let worker = std::thread::spawn(move || {
+        // SAFETY: the handle came from mpv_create, is destroyed only here, and libmpv allows
+        // this call from any thread.
+        unsafe { destroy(address as *mut MpvHandle) };
+    });
+    let start = std::time::Instant::now();
+    // Room for a `MSG` structure, suitably aligned.
+    let mut message = [0u64; 8];
+    while !worker.is_finished() {
+        if start.elapsed() > std::time::Duration::from_secs(3) {
+            return false;
+        }
+        // SAFETY: `message` is large enough for a MSG and is not read.
+        unsafe { PeekMessageW(message.as_mut_ptr(), ptr::null_mut(), 0, 0, PM_QS_SENDMESSAGE) };
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    true
+}
+
+#[cfg(not(windows))]
+fn destroy_while_answering_windows(
+    destroy: TerminateDestroyFn,
+    handle: *mut MpvHandle,
+) -> bool {
+    // SAFETY: the handle came from mpv_create and is destroyed exactly once, here.
+    unsafe { destroy(handle) };
+    true
+}
 impl Drop for Mpv {
     fn drop(&mut self) {
-        if self.keep_at_exit {
-            return;
+        if self.embedded {
+            if !destroy_while_answering_windows(self.api.terminate_destroy, self.handle) {
+                // Still running: what it may still use must not be freed.
+                return;
+            }
+        } else {
+            // SAFETY: `handle` came from mpv_create and is destroyed exactly once, here.
+            unsafe { (self.api.terminate_destroy)(self.handle) };
         }
-        // SAFETY: `handle` came from mpv_create and is destroyed exactly once, here.
-        unsafe { (self.api.terminate_destroy)(self.handle) };
         if !self.wake.is_null() {
             // SAFETY: made by Box::into_raw in `new`; libmpv cannot call the wake-up callback any
             // more now that the handle is destroyed.

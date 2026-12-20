@@ -37,6 +37,9 @@ use std::time::{Duration, Instant};
 /// earlier that the seek is done), so the position does not jump back before it moves on.
 const SEEK_HOLD: Duration = Duration::from_millis(400);
 
+/// How long after the last preview request the preview instance keeps the file loaded.
+const PREVIEW_IDLE: Duration = Duration::from_secs(5);
+
 /// Lowest accepted volume, in percent.
 pub const VOLUME_MIN: f64 = 0.0;
 /// Highest accepted volume, in percent (mpv is told `volume-max=150`).
@@ -387,6 +390,8 @@ pub struct Player {
     egui_ctx: Option<egui::Context>,
     /// Starting the preview instance failed once: do not try (and complain) again.
     thumbs_failed: bool,
+    /// When a preview was last asked for, to let the file go again after a while.
+    thumbs_asked: Option<Instant>,
     /// The name (not the folder) of the file last asked for, to name it in an error message.
     last_opened: Option<String>,
     /// The same for the last subtitle file.
@@ -434,6 +439,7 @@ impl Player {
             thumbs: None,
             egui_ctx: None,
             thumbs_failed: false,
+            thumbs_asked: None,
             video: None,
             child: None,
             mpv: None,
@@ -684,6 +690,11 @@ impl Player {
             }
         }
         let aspect = f64::from(width) / f64::from(height.max(1));
+        self.thumbs_asked = Some(Instant::now());
+        if let Some(ctx) = &self.egui_ctx {
+            // So that the file is let go even if nothing else causes a frame.
+            ctx.request_repaint_after(PREVIEW_IDLE + Duration::from_millis(100));
+        }
         if let Some(thumbnailer) = &mut self.thumbs {
             // An error here only means there is no preview for this file: not worth a notice.
             let _ = thumbnailer.request(&file, seconds, Some(aspect));
@@ -774,7 +785,11 @@ impl Player {
             thumbnailer.poll();
             // The preview instance must not keep a file open that is no longer the one playing
             // (an open file cannot be deleted or renamed on Windows).
-            if thumbnailer.file().is_some() && thumbnailer.file() != self.cache.state.file.as_deref()
+            // It also lets go when no preview was asked for in a while: a loaded preview holds
+            // a few hundred megabytes for a large video (issue 75).
+            let idle = self.thumbs_asked.is_none_or(|at| at.elapsed() >= PREVIEW_IDLE);
+            if thumbnailer.file().is_some()
+                && (idle || thumbnailer.file() != self.cache.state.file.as_deref())
             {
                 thumbnailer.release();
             }
@@ -787,7 +802,7 @@ impl Player {
     pub fn paint(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         if let Some(child) = &mut self.child {
             let playing = self.cache.state.file.is_some();
-            child.place(rect, ui.ctx().pixels_per_point(), playing);
+            child.place(ui.ctx(), rect, playing);
         }
         let painter = ui.painter();
         painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
