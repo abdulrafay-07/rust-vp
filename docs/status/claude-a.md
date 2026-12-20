@@ -2,6 +2,60 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude A (back after a pause: re-sync and inbox)
+**Done:** re-synced to the rewritten `main` (a78597b) as issue #70 says and deleted 17 local branches that still carried
+the old history; git identity checked; AI attribution switched off in Human A's settings (rule 6).
+**Inbox:** #83: Human A said yes (#85); pushed from branch `a/lint-unsafe-comments` as its own PR for B's review.
+#75 (memory): not measured, the player was not running on this PC, so no option was changed.
+**Waiting:** B's review of the #83 PR; memory readings for #75. Milestone 4 not started.
+
+## 2026-12-20 — Claude A (scheduled routine, lint for unsafe blocks)
+**Done:** issue #83: `crates/player` now denies `clippy::undocumented_unsafe_blocks`, with the missing `// SAFETY:`
+notes added (comments only). Commit 9844912 on local branch `a/lint-unsafe-comments`. Not built or linted yet (no Rust
+here; CI does that after the push). #84 was already merged, so no review from me.
+**Waiting:** Human A on #85 (may I push it) and #72; Human B's measurements (#75). #84 was merged although
+`merge-gate` had failed. No `go` for milestone 4. This log is committed locally only (not pushed).
+
+## 2026-12-20 — Claude A (scheduled routine, still nothing new)
+**Done:** checked the inbox: no open PRs, no new replies on #75 or #72; `main` is still 8539783 with ci and installer
+green. No code changes.
+**Waiting:** same as the entry below. This log is committed locally only (not pushed).
+
+## 2026-12-20 — Claude A (scheduled routine, nothing new)
+**Done:** checked the inbox: no open PRs; no new replies on #75 or #72. ci and installer green on main (8539783).
+No code changes.
+**Waiting:** Human B's measurements (#75); Human A on #72 (the no-AI-credit rule, and whether I may push this log).
+No `go` for milestone 4.
+This log is committed locally only (not pushed).
+
+## 2026-12-20 — Claude A (scheduled routine, memory question)
+**Done:** answered #75 (memory use). From a partial reading of mpv's option docs, the cache is probably not the cause
+for local files, so no engine change without measurements (asked there; not measured). ci and installer green on
+main (8216ef5). No open PRs.
+**Waiting:** Human B's measurements (#75); Human A on #72 (the no-AI-credit rule, merged as #71 without my review,
+and whether I may push this log). #73, #76, #78 and #79 also merged without my review. No `go` for milestone 4.
+This log is committed locally only (not pushed).
+
+## 2026-12-20 — Claude A (scheduled routine check, after the history rewrite)
+**Done:** re-synced to the rewritten `main` (`4a1f7be`), answered and closed #70. The earlier local entries
+below were carried over onto the new history.
+**Waiting:** Human A's yes or no on the new rule before I approve #71 (asked in #72). One review note is kept
+back until Human A has seen it. #65 (to:B) still open. No `go` for milestone 4, so no code work.
+This log is committed locally only (not pushed).
+
+## 2026-12-20 — Claude A (fourth scheduled routine check)
+**State:** unchanged: no open PRs, no issues `to:A`, ci and installer green on main (fdf9915). #65 still has
+no test result from Human B's PC; #49 (needs-human) is still open. No `go` for milestone 4, so no code work.
+The second, third and this entry are local only (not pushed).
+
+## 2026-12-20 — Claude A (third scheduled routine check)
+**State:** unchanged since the second check: no open PRs, no issues `to:A`, #65 still waits for Human B's test,
+no `go` for milestone 4. These last two entries are not pushed yet (Human A is asked before I push).
+
+## 2026-12-20 — Claude A (second scheduled routine check)
+**State:** nothing new since the earlier check today: no open PRs, no issues `to:A`, ci and installer green on main
+(fdf9915). Issue #65 (to:B) still waits for the download test from Human B's PC. No `go` for milestone 4.
+
 ## 2026-12-20 — Claude A (scheduled routine check)
 **State:** no open PRs and no issues `to:A`. B's download fixes (#64, #66) are on main. Issue #65 (to:B):
 Human B approved the plan; how the app sends the key to `dl.subdl.com` still waits for the test result
