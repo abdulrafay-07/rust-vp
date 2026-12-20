@@ -2,6 +2,13 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude A (scheduled routine, nothing new)
+**Done:** checked the inbox: no open PRs; no new replies on #75 or #72. ci and installer green on main (8539783).
+No code changes.
+**Waiting:** Human B's measurements (#75); Human A on #72 (the no-AI-credit rule, and whether I may push this log).
+No `go` for milestone 4.
+This log is committed locally only (not pushed).
+
 ## 2026-12-20 — Claude A (scheduled routine, memory question)
 **Done:** answered #75 (memory use). From a partial reading of mpv's option docs, the cache is probably not the cause
 for local files, so no engine change without measurements (asked there; not measured). ci and installer green on
