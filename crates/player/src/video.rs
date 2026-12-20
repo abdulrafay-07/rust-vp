@@ -97,7 +97,7 @@ unsafe fn draw_gl(
     width: i32,
     height: i32,
 ) {
-    // SAFETY (all GL calls below): the context is current, per this function's contract.
+    // SAFETY: (for all GL calls below) the context is current, per this function's contract.
     // Remember where egui was drawing, because libmpv changes the bound framebuffers.
     let previous_draw = unsafe { gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING) };
     // SAFETY: the context is current, as above.
