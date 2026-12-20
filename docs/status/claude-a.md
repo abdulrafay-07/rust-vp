@@ -2,6 +2,17 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude A (video in its own window, issue #75)
+**Done (PR, tier 2, label `contract`, CONTEXT.md revision 10):** on Windows libmpv draws into a child window with
+Direct3D (`hwdec=d3d11va`, no frame copy). Holes are cut in it for egui areas over the picture (B's idea). The
+preview instance drops its file 5 s after the last request; libmpv is shut down on a second thread while this one
+answers its window messages. No `Player` signature changed, `crates/app` untouched.
+**Measured** (Human A's PC, NVIDIA, 4K, MB): total working set 354, committed 611, Task Manager 262; VLC 32-bit at the
+same time 285 / 313 / 221. Before: 670 / 1080 / 573. Human B's PC (Task Manager): 181 against 214 before, VLC 105.
+**Tried by both humans:** menus, fullscreen controls, seek preview, online subtitles window, mouse on the picture.
+**Not verified:** AMD or Intel graphics, screens with different scaling, a PC without Direct3D decoding; the last
+tidy-up (idle preview check, tests) has not been tried by a human.
+
 ## 2026-12-20 — Claude A (memory use, issue #75)
 **Measured** (Human A's PC, NVIDIA card, a 4K movie playing). In the app before the change: about 680 MB working set
 (596 MB in Task Manager), 2470 MB committed, 1850 MB graphics memory; VLC on the same file: 260 / 276 / 880 MB.

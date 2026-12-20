@@ -2,11 +2,18 @@
 
 > **Read this file first, every session.** It is the source of truth for what we are building,
 > who owns what, and how the two Claudes coordinate. Then read `docs/WORKFLOW.md` and both files in `docs/status/` before touching code.
-> **Revision 9** — supersedes earlier versions. Changes are listed in section 0.
+> **Revision 10** — supersedes earlier versions. Changes are listed in section 0.
 
 ---
 
 ## 0. What changed
+
+### Revision 9 → 10 (both Claudes: read this first)
+
+| Topic | Change |
+|---|---|
+| How the video is drawn (§2, §4) | On Windows libmpv now draws into **its own child window** with Direct3D and decodes without copying frames (issue 75: on a 4K movie with an NVIDIA card, total working set went from about 670 MB to 354; VLC used 285). No `Player` signature changed. **What Claude B must know:** that window lies above everything egui paints, so `paint` cuts a hole in it for every egui area or window over the picture (menus, popups, tooltips, floating bars, `egui::Window`). Anything that must show over the video has to be one of those; something painted directly into the panel behind the video is not seen while a video plays, and a shadow or see-through overlay does not blend with the video. Clicks, wheel and pointer movement over the picture still reach egui. |
+| Seek previews | The preview instance lets go of the file a few seconds after the last `request_thumbnail`, so the next preview takes a moment to appear. |
 
 ### Revision 8 → 9 (both Claudes: read this first)
 
@@ -96,7 +103,7 @@ A **VLC-style desktop video player for Windows**, written in Rust. Name: **`rust
 | Language | Rust (stable, edition 2024) | Owners' request |
 | Decoding / playback | **libmpv**, loaded at run time from `libmpv-2.dll` by our own thin binding (`libloading`) | mpv already does decoding, A/V sync, subtitles, HW decode; no import library and no LGPL crate needed (rev 5) |
 | UI | **egui / eframe** (glow/OpenGL backend) | Simple, fast to build, GPU-rendered |
-| Video rendering | mpv **render API (OpenGL)** drawing into an egui paint callback | Video inside our own UI, no separate mpv window |
+| Video rendering | Windows: mpv draws with **Direct3D into a child window** inside ours, with holes cut for the UI over it (rev 10). Elsewhere, and if the window cannot be made: the **render API (OpenGL)** in an egui paint callback | Video inside our own UI, without copying frames |
 | Settings | `serde` + `serde_json` in `%APPDATA%\rust-vp\settings.json` | Simple |
 | Installer (later) | Inno Setup or `cargo-wix` | Standard for Windows |
 | License | `Apache-2.0` | Open source; permissive |
@@ -119,7 +126,7 @@ Owns: `crates/player/**` (package `rust-vp-player`), libmpv setup.
 
 - Load libmpv, create/destroy the player safely
 - Play / pause / stop / seek / volume / mute / speed
-- Video rendering via mpv render API into the egui window
+- Video rendering inside the app window (child window on Windows, mpv render API otherwise)
 - Audio/subtitle track listing and switching
 - Hardware decoding on by default, with fallback
 - Playback events (position, duration, end-of-file, errors) exposed to the UI
@@ -186,7 +193,8 @@ impl Player {
     /// Must never call mpv synchronously. Safe to call every frame.
     pub fn state(&self) -> PlaybackState;
     pub fn poll_events(&mut self) -> Vec<PlayerEvent>; // drain once per frame
-    /// Draw the current video frame into the given egui rect.
+    /// Show the video in the given egui rect. Call every frame. Egui areas and windows over
+    /// the rect stay visible (see Revision 9 -> 10).
     pub fn paint(&mut self, ui: &mut egui::Ui, rect: egui::Rect);
 }
 
