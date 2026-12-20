@@ -97,11 +97,13 @@ unsafe fn draw_gl(
     width: i32,
     height: i32,
 ) {
-    // SAFETY (all GL calls below): the context is current, per this function's contract.
+    // SAFETY: (for all GL calls below) the context is current, per this function's contract.
     // Remember where egui was drawing, because libmpv changes the bound framebuffers.
     let previous_draw = unsafe { gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING) };
+    // SAFETY: the context is current, as above.
     let previous_read = unsafe { gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING) };
 
+    // SAFETY: the context is current, which is what `ensure` requires.
     let Ok(resized) = (unsafe { target.ensure(gl, width, height) }) else {
         return;
     };
@@ -116,6 +118,7 @@ unsafe fn draw_gl(
         target.drawn = true;
     }
 
+    // SAFETY: the context is current; `fbo` is our own and the previous bindings came from this context.
     unsafe {
         let srgb = gl.is_enabled(glow::FRAMEBUFFER_SRGB);
         // libmpv may have left the scissor box anywhere; egui sets its own again afterwards.

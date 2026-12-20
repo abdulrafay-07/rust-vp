@@ -737,10 +737,14 @@ unsafe fn property_event(raw: &RawEvent) -> Option<Event> {
     } else {
         // SAFETY (each read below): `data` points to a value of the format named in `format`.
         match property.format {
+            // SAFETY: `format` says `data` points to an int.
             FORMAT_FLAG => Value::Flag(unsafe { *(property.data as *const c_int) } != 0),
+            // SAFETY: `format` says `data` points to an int64.
             FORMAT_INT64 => Value::Int(unsafe { *(property.data as *const i64) }),
+            // SAFETY: `format` says `data` points to a double.
             FORMAT_DOUBLE => Value::Double(unsafe { *(property.data as *const f64) }),
             FORMAT_STRING => {
+                // SAFETY: `format` says `data` points to a string pointer.
                 let text = unsafe { *(property.data as *const *const c_char) };
                 if text.is_null() {
                     Value::None
@@ -822,11 +826,17 @@ unsafe fn parse_track(entry: &RawNode) -> Option<TrackInfo> {
         // SAFETY (each `node_*` call below): `value` is a node of the same tree, valid per this
         // function's contract; the helpers check its `format` before reading any union member.
         match &*key {
+            // SAFETY: `value` is a node of the same tree (see above).
             "id" => id = unsafe { node_int(value) },
+            // SAFETY: as for "id".
             "type" => kind = unsafe { node_text(value) },
+            // SAFETY: as for "id".
             "lang" => lang = unsafe { node_text(value) },
+            // SAFETY: as for "id".
             "title" => title = unsafe { node_text(value) },
+            // SAFETY: as for "id".
             "codec" => codec = unsafe { node_text(value) },
+            // SAFETY: as for "id".
             "selected" => selected = unsafe { node_flag(value) },
             _ => {}
         }
