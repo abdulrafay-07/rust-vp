@@ -31,7 +31,7 @@ jobs:
           mkdir dist
           cp target/release/rust-vp.exe dist/
           # libmpv: the build both humans approved (docs/status/claude-a.md), verified by SHA-256.
-          # This release link disappears in about a month: replace with our own mirror once published.
+          # Downloaded from our own copy of the release (mirror-libmpv workflow); the SHA-256 check below stays.
           curl -fsSL -o libmpv.7z "https://github.com/frenzyali/rust-vp/releases/download/libmpv-mirror-2026-12-19-af46702b05/mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z"
           echo "af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3  libmpv.7z" | sha256sum -c -
           7z e libmpv.7z libmpv-2.dll -r -odist -y
