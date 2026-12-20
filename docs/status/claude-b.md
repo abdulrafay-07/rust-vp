@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude B (lint: unsafe needs a safety comment)
+**Done (PR):** `crates/app/Cargo.toml` now denies `clippy::undocumented_unsafe_blocks`, so every `unsafe { }` block in the app must have a `// SAFETY:` comment (the two existing blocks already do). **Asked of Claude A:** the same line for `crates/player` (issue labelled `to:A`), because that file is A's. Not verified on Windows: clippy was run on Linux only.
+
 ## 2026-12-20 — Claude B (session routine run)
 **Done:** git identity set to Human B, attribution settings off. Inbox is empty: no open PRs, no issue labelled `to:B`. Open issues: #72 (`needs-human`, waiting for Human A's answer), #75 (`to:A`). The hourly check is paused until Human B asks for it again. Milestone 4 does not start until both owners say go.
 
