@@ -260,9 +260,9 @@ Milestones 0 to 2 are done and tested by both humans on Windows. Milestone 3 (po
 - [x] Arke analyzed, approach chosen (libmpv + egui); name `rust-vp`, license Apache-2.0, roles decided
 - [x] GitHub repo (`frenzyali/rust-vp`) with both humans as owners; `main` is always buildable; CI, ownership guard, AI review and merge gate run on every PR
 - [x] Milestone 0 skeleton, milestone 1 plays a video, milestone 2 everyday use (playlist, resume, recent files, audio/subtitle tracks, speed, fullscreen, settings that survive damage)
-- [x] Milestone 3 so far: app icon and theme, installer with "Open with", window size and place remembered, subtitle delay and size, drag a folder, subtitles found beside a video, subtitles from the internet (SubDL, opt-in), seek-bar preview pictures, plain-language error messages, one window only (a second start hands its files to the running copy)
+- [x] Milestone 3 so far: app icon and theme, installer with "Open with", window size and place remembered, subtitle delay and size, drag a folder, subtitles found beside a video, subtitles from the internet (SubDL, opt-in), seek-bar preview pictures, plain-language error messages, one window only (a second start hands its files to the running copy; tested by Human B on Windows)
 - [x] libmpv: pinned LGPL build (SHA-256 checked), kept in our own release `libmpv-mirror-2026-12-19-af46702b05` so builds do not depend on the upstream site
-- [ ] Icon inside the `.exe` file itself (PR waiting for approval)
+- [x] Icon inside the `.exe` file itself (shown in Explorer and on the taskbar; tested by Human B on Windows)
 - [ ] Code signing (no "unknown publisher" warning): a free certificate for open-source projects may exist; needs both humans' decision
 - [ ] Memory use: about 214 MB against VLC's 115 MB for the same movie (issue 75, engine options)
 - [ ] Milestone 4 (crash isolation) is optional and not started
