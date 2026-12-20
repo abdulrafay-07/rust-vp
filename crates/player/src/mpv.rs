@@ -44,6 +44,8 @@ const OPTIONAL_OPTIONS: &[(&str, &str)] = &[
     // Hardware decoding. Windows' own decoder first: on an NVIDIA card `auto-safe` alone takes
     // NVIDIA's, which costs much more memory (issue 75). `auto-safe` stays as the fallback.
     ("hwdec", "d3d11va-copy,auto-safe"),
+    // EXPERIMENT (issue 75), not for main: do not load the decoders' OpenGL interop (NVIDIA's CUDA).
+    ("gpu-hwdec-interop", "no"),
     ("input-default-bindings", "no"), // our UI handles the keyboard, not mpv
     ("input-vo-keyboard", "no"),
     ("osc", "no"), // our UI draws the controls
