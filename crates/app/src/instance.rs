@@ -10,8 +10,10 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const FILE_NAME: &str = "instance.json";
 const HELLO: &str = "RUSTVP1";
@@ -19,6 +21,10 @@ const MAX_PATHS: usize = 2000;
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(600);
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long one hand-over may take in total, however slowly the sender writes.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(3);
+/// How many hand-overs are handled at the same moment; more are turned away.
+const MAX_AT_ONCE: usize = 8;
 /// How long a new copy waits, after claiming the place, to see whether a copy started at the same moment won.
 const SETTLE: Duration = Duration::from_millis(120);
 
@@ -46,18 +52,28 @@ pub struct Listening {
 
 impl Primary {
     /// Starts listening. `wake` is called after each batch of files arrives (to repaint the window).
-    pub fn listen(mut self, wake: impl Fn() + Send + 'static) -> Listening {
+    pub fn listen(mut self, wake: impl Fn() + Send + Sync + 'static) -> Listening {
         let (sender, files) = mpsc::channel();
         if let Some(listener) = self.listener.take() {
             let token = self.token.clone();
+            let wake = Arc::new(wake);
             std::thread::spawn(move || {
+                let busy = Arc::new(AtomicUsize::new(0));
                 for stream in listener.incoming().flatten() {
-                    if let Some(paths) = read_request(stream, &token) {
-                        if sender.send(paths).is_err() {
-                            return; // the app is gone
-                        }
-                        wake();
+                    // One thread per hand-over: a slow or silent sender cannot hold up the others.
+                    if busy.fetch_add(1, Ordering::SeqCst) >= MAX_AT_ONCE {
+                        busy.fetch_sub(1, Ordering::SeqCst);
+                        continue; // too many at once: turned away
                     }
+                    let (token, sender, wake, busy) = (token.clone(), sender.clone(), Arc::clone(&wake), Arc::clone(&busy));
+                    std::thread::spawn(move || {
+                        if let Some(paths) = read_request(stream, &token, REQUEST_DEADLINE)
+                            && sender.send(paths).is_ok()
+                        {
+                            wake();
+                        }
+                        busy.fetch_sub(1, Ordering::SeqCst);
+                    });
                 }
             });
         }
@@ -129,11 +145,30 @@ fn encode_request(token: &str, files: &[PathBuf]) -> String {
     text
 }
 
-/// Reads one request; the paths if the greeting and the secret are right. Answers "ok" or "no".
-fn read_request(mut stream: TcpStream, token: &str) -> Option<Vec<PathBuf>> {
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+/// Reads from a connection, but only until a fixed moment: a sender that writes a byte every few seconds is cut off
+/// when the total time is up.
+struct Deadline<'a> {
+    stream: &'a TcpStream,
+    until: Instant,
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        (&mut &*self.stream).read(buffer)
+    }
+}
+
+/// Reads one request (within `deadline` in total); the paths if the greeting and the secret are right.
+/// Answers "ok" or "no".
+fn read_request(mut stream: TcpStream, token: &str, deadline: Duration) -> Option<Vec<PathBuf>> {
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    let paths = parse_request(BufReader::new((&stream).take(MAX_REQUEST_BYTES)), token);
+    let reader = Deadline { stream: &stream, until: Instant::now() + deadline };
+    let paths = parse_request(BufReader::new(reader.take(MAX_REQUEST_BYTES)), token);
     let _ = stream.write_all(if paths.is_some() { b"ok\n" } else { b"no\n" });
     paths
 }
@@ -230,6 +265,42 @@ mod tests {
 
         drop(listening);
         assert!(!dir.join(FILE_NAME).exists(), "the place is given back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slow_sender_is_cut_off_and_does_not_hold_up_others() {
+        let dir = temp("slow");
+        let video = dir.join("film.mkv");
+        std::fs::write(&video, b"x").expect("write");
+        let Role::Primary(first) = claim(&[], Some(&dir)) else { panic!("primary") };
+        let listening = first.listen(|| {});
+        let (port, _) = read_info(&dir.join(FILE_NAME)).expect("info");
+
+        // A sender that greets and then writes one byte every 300 ms, never finishing.
+        let slow = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect");
+            let _ = stream.write_all(b"RUSTVP1\n");
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(6) {
+                if stream.write_all(b"x").is_err() {
+                    break; // the listener closed the connection: cut off
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            started.elapsed()
+        });
+        std::thread::sleep(Duration::from_millis(300));
+
+        // While it hangs on, a proper second copy is still served at once.
+        let begun = Instant::now();
+        assert!(matches!(claim(std::slice::from_ref(&video), Some(&dir)), Role::Forwarded));
+        assert!(begun.elapsed() < Duration::from_secs(2), "not held up by the slow sender");
+        assert_eq!(listening.files.recv_timeout(Duration::from_secs(3)).expect("files"), vec![video]);
+        // And the slow sender is dropped after the total time (about 3 s), not left hanging for ever.
+        let lasted = slow.join().expect("the slow sender thread");
+        assert!(lasted < Duration::from_secs(5), "cut off after the deadline, lasted {lasted:?}");
+        drop(listening);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

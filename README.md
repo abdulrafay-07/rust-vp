@@ -1,66 +1,116 @@
+<div align="center">
+
+<img src="assets/icon/rust-vp.png" alt="rust-vp icon" width="112">
+
 # rust-vp
 
-A fast, VLC-style video player for Windows, written in Rust (egui for the window, libmpv for decoding).
-Open source under the Apache-2.0 license.
+**A clean, VLC-style video player for Windows, written in Rust.**
+Plays nearly everything, remembers where you stopped, and keeps out of your way.
 
-## Installing
+[![Build](https://github.com/frenzyali/rust-vp/actions/workflows/ci.yml/badge.svg)](https://github.com/frenzyali/rust-vp/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4.svg)
 
-Download `rust-vp-setup.exe` (the installer) and run it. It installs for your user only (no administrator
-rights needed), adds a Start menu entry (and, if you tick it, a desktop shortcut) and lists rust-vp in the
-**Open with** menu of video and audio files. To make it the player for a file type, right-click a video,
-choose *Open with* -> *Choose another app* -> rust-vp -> *Always*, or use *Settings -> Apps -> Default apps*
-(Windows does not let an installer take over the default silently). Uninstall from *Settings -> Apps*;
-your settings file is left alone.
+[Install](#-install) · [Use it](#-use-it) · [Subtitles](#-subtitles) · [Privacy](#-privacy) · [Build it](#-build-it-yourself) · [Code signing](#-code-signing-policy)
 
-## Using it
+</div>
 
-Open files with **Open** (or `Ctrl+O`), drag them onto the window, or give them on the command line
-(this is also what Windows "Open with" does). Several files make a playlist.
+---
+
+## Why rust-vp
+
+- **Native and focused.** A small native program: no browser engine inside, one window, a simple set of controls.
+- **Plays almost anything.** Video and audio decoding is done by [libmpv](https://mpv.io), with hardware decoding where your PC has it.
+- **Picks up where you left off.** Reopen a movie and it resumes at the same place.
+- **Subtitles done right.** Loads `movie.srt` by itself, lets you shift the timing and size, and can search the internet for you (only when you ask).
+- **No ads, no accounts, no tracking.** Nothing is sent anywhere unless you use the online subtitle search ([details](#-privacy)).
+- **Open source** under the Apache-2.0 license.
+
+## 📥 Install
+
+1. Get **`rust-vp-setup.exe`** (the installer) and run it. It installs for your user only, so **no administrator rights are needed**.
+2. It adds a Start menu entry (and a desktop shortcut if you tick the box) and lists rust-vp in the **Open with** menu of video and audio files.
+3. To make it your default player: right-click a video, *Open with* → *Choose another app* → rust-vp → *Always* (or *Settings → Apps → Default apps*). Windows does not let an installer do that silently.
+
+Uninstall from *Settings → Apps*; your settings file is left alone.
+
+> **Windows may say "unknown publisher"** the first time, because the program is not code-signed yet. See the [code signing policy](#-code-signing-policy).
+
+Until a public *Releases* page exists, the installer is the `rust-vp-installer` download of the latest *installer* run on the [Actions tab](https://github.com/frenzyali/rust-vp/actions/workflows/installer.yml) (GitHub asks you to sign in to download those).
+
+## ▶️ Use it
+
+Open files with **Open** (or `Ctrl+O`), **drag them onto the window** (a whole folder works too), or give them on the command line, which is also what Windows "Open with" does. Several files make a playlist. Starting rust-vp again, for example by opening another video from Explorer, uses the window that is already open.
+
+<details>
+<summary><b>⌨️ Keyboard shortcuts</b></summary>
 
 | Key | Does |
 |---|---|
-| Space | pause / play |
-| Left / Right | skip 5 s back / forward (hold Shift for 30 s) |
-| Up / Down | volume +/- 5 % |
-| M | mute |
-| F, Esc | fullscreen, leave fullscreen |
-| N, P | next, previous file |
-| G, H | subtitles 0.1 s earlier / later (hold Shift for 1 s; the Subtitles menu has bigger steps and the size) |
-| [ , ] , = | slower, faster, normal speed |
-| L | show / hide the playlist |
-| S, R | shuffle, cycle repeat (off / all / one) |
-| Ctrl+O, Ctrl+A | open files, add files to the playlist |
+| `Space` | pause / play |
+| `←` `→` | skip 5 s back / forward (hold `Shift` for 30 s) |
+| `↑` `↓` | volume ± 5 % |
+| `M` | mute |
+| `F`, `Esc` | fullscreen, leave fullscreen |
+| `N`, `P` | next, previous file |
+| `G`, `H` | subtitles 0.1 s earlier / later (hold `Shift` for 1 s) |
+| `[` `]` `=` | slower, faster, normal speed |
+| `L` | show / hide the playlist |
+| `S`, `R` | shuffle, cycle repeat (off / all / one) |
+| `Ctrl+O`, `Ctrl+A` | open files, add files to the playlist |
 
-The **Audio** and **Subtitles** menus switch tracks; subtitle files can be loaded from the Subtitles
-menu or dropped on the window. A subtitle file with the same name as the video (`movie.srt`) is loaded
-automatically, also for the videos of a dropped folder.
+Point at the seek bar to see a small picture of that moment.
+</details>
 
-Starting rust-vp again (for example by opening another video from Explorer) uses the window that is already
-open instead of opening a second one.
+<details>
+<summary><b>💾 What it remembers, and where</b></summary>
 
-## What it remembers, and where
+Volume, mute, shuffle, repeat, window size and place, the last 10 files you opened, and where you stopped in each file are stored in `%APPDATA%\rust-vp\settings.json`. **That file contains the full paths of those files.** *Recent → Clear history* forgets the recent files and the positions. If the settings file is damaged it is kept as `settings.json.bad` and the app starts with defaults; it is never overwritten.
+</details>
 
-Volume, mute, shuffle, repeat, the last 10 files you opened, and where you stopped in each file are
-stored in `%APPDATA%\rust-vp\settings.json`. **That file contains the full path of those files.**
-`Recent` -> `Clear history` forgets the recent files and the positions. If the settings file is damaged,
-it is kept as `settings.json.bad` and the app starts with defaults; it is never overwritten.
+## 💬 Subtitles
 
-## Subtitles from the internet (optional)
+- The **Audio** and **Subtitles** menus switch tracks.
+- A subtitle file with the same name as the video (`movie.srt`) is loaded automatically, also for the videos of a dropped folder. You can also drop a subtitle file on the window.
+- Subtitles too early or too late? The Subtitles menu has **−5 s … +5 s** buttons and a size control; `G` / `H` nudge by a tenth of a second.
+- **Find subtitles online…** (in the Subtitles menu) searches [SubDL](https://subdl.com), saves the one you choose next to the video (for example `movie.EN.srt`) and loads it. An existing file is never overwritten. It is **off until you agree** to a short note the first time.
 
-Subtitles menu > "Find subtitles online..." looks for subtitles on [SubDL](https://subdl.com). It is
-off until you agree to a short note the first time, and nothing is ever sent in the background. What is
-sent: the **file name** of the video (not the video itself), the language you pick, and your internet
-address (as with any website). You do not need an account. The subtitle you choose is saved next to the
-video, for example `movie.EN.srt`; an existing file is never overwritten. Builds without the app's
-SubDL key do not show the menu entry.
+## 🔒 Privacy
 
-## Video library (libmpv)
+- **No telemetry, no accounts, no ads.** The program does not "phone home".
+- The **only** thing that ever uses the internet is *Find subtitles online…*, and only when you press it. It sends the **file name** of the video (not the video), the language you picked, and your internet address (as any website sees). Nothing is sent in the background.
+- Everything you set stays on your PC in `%APPDATA%\rust-vp\settings.json` (see above).
+- The "one window" feature talks only to itself on your own PC (`127.0.0.1`); nothing leaves your computer.
 
-`libmpv-2.dll` must sit next to `rust-vp.exe` (the downloadable builds include it, with its license
-texts). It is loaded at run time, so a missing file shows a message instead of a crash. libmpv is
-licensed under the LGPL; see `assets/licenses/`.
+## 🛠️ Build it yourself
 
-## For contributors
+You need a recent stable [Rust](https://rustup.rs) on Windows and the libmpv library.
 
-Two Claude instances build this project and coordinate through GitHub: read `CONTEXT.md` and
-`docs/WORKFLOW.md` first.
+```bash
+cargo build --release -p rust-vp      # builds target/release/rust-vp.exe
+cargo test --workspace                # runs the tests
+```
+
+Put `libmpv-2.dll` (the pinned build, checked by SHA-256, is published in this repository's `libmpv-mirror-…` release) next to `rust-vp.exe`. It is loaded at run time, so a missing file shows a message instead of a crash. `SUBDL_API_KEY` is an optional build-time setting for the online subtitle search; without it the menu entry is simply hidden.
+
+<details>
+<summary><b>📚 For contributors</b></summary>
+
+Read `CONTEXT.md` (what we build and the interface between the player engine and the app) and `docs/WORKFLOW.md` (who owns which files, how pull requests are reviewed and merged) first. Please keep commit messages and pull request text free of tool credits and "generated by" notes.
+</details>
+
+## ✍️ Code signing policy
+
+**Status: the Windows builds are not code-signed yet.** That is why Windows may show "unknown publisher". The project plans to apply for free code signing for open-source projects from the [SignPath Foundation](https://signpath.org/). Until it is approved, nothing here is signed and no signing claim is made.
+
+When signing is in place, this section will say so, and the policy will be:
+
+- **Only builds made automatically from this repository** (GitHub Actions, from the public source) are signed; nothing built on anyone's own PC.
+- **Who may approve a signing request:** the project owners, [@frenzyali](https://github.com/frenzyali) and [@shahmeerahmed2006-cloud](https://github.com/shahmeerahmed2006-cloud), who must use two-factor login on their GitHub accounts.
+- **What is signed:** `rust-vp.exe` and the installer, never a build from an unmerged pull request.
+- **Privacy:** see [Privacy](#-privacy). Signing does not change what the program does.
+
+## License and credits
+
+rust-vp is licensed under the **Apache-2.0** license (see `LICENSE`).
+Video and audio decoding: [libmpv](https://mpv.io) (LGPL; license texts in `assets/licenses/`). Window and controls: [egui](https://github.com/emilk/egui). Online subtitles: [SubDL](https://subdl.com).
