@@ -37,6 +37,9 @@ pub fn is_subtitle_file(path: &Path) -> bool {
 /// The subtitle file that belongs to `video`: same folder, same name apart from the extension
 /// (`movie.mkv` + `movie.srt`), or with a language tag in between (`movie.en.srt`). Capitalisation is
 /// ignored. An exact name wins over a tagged one; then `.srt` and friends before `.sub`/`.idx`.
+///
+/// A candidate that is not really a subtitle (an empty file, a broken download) is skipped, so that
+/// it cannot make every opening of the video fail.
 pub fn find_subtitle(video: &Path) -> Option<PathBuf> {
     let stem = video.file_stem()?.to_string_lossy().to_lowercase();
     let folder = video.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -52,6 +55,9 @@ pub fn find_subtitle(video: &Path) -> Option<PathBuf> {
             continue;
         }
         let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !readable_subtitle(&path, &extension) {
+            continue;
+        }
         let rank = SUBTITLE_EXTENSIONS.iter().position(|e| *e == extension).unwrap_or(usize::MAX);
         let key = (!exact, rank, candidate);
         if best.as_ref().is_none_or(|(k, _)| key < *k) {
@@ -59,6 +65,33 @@ pub fn find_subtitle(video: &Path) -> Option<PathBuf> {
         }
     }
     best.map(|(_, path)| path)
+}
+
+/// Whether the start of a text subtitle looks like one (UTF-8 or UTF-16): the time arrows of an `.srt`/`.vtt`
+/// or the markers of an `.ass`/`.ssa`. Picture formats (`.sub`, `.idx`, `.sup`) only have to be non-empty.
+pub fn looks_like_subtitle(extension: &str, head: &[u8]) -> bool {
+    if !matches!(extension, "srt" | "vtt" | "ass" | "ssa") {
+        return !head.is_empty();
+    }
+    let text = if head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF]) {
+        let little = head.starts_with(&[0xFF, 0xFE]);
+        let units: Vec<u16> = (2..head.len().saturating_sub(1))
+            .step_by(2)
+            .map(|at| if little { u16::from_le_bytes([head[at], head[at + 1]]) } else { u16::from_be_bytes([head[at], head[at + 1]]) })
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(head).into_owned()
+    };
+    let text = text.to_lowercase();
+    text.contains("-->") || text.contains("dialogue:") || text.contains("[script info]") || text.contains("webvtt")
+}
+
+/// Reads the first few kilobytes of a subtitle file and asks `looks_like_subtitle`.
+fn readable_subtitle(path: &Path, extension: &str) -> bool {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path).and_then(|file| file.take(8192).read_to_end(&mut head)).is_ok() && looks_like_subtitle(extension, &head)
 }
 
 /// Orders names the way people expect: `Episode 2` before `Episode 10`, ignoring capitalisation.
@@ -219,9 +252,30 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_subtitle_beside_the_video_is_skipped() {
+        let dir = temp("broken");
+        make(&dir, &["m.mkv", "m.EN.srt", "m.srt"]);
+        std::fs::write(dir.join("m.EN.srt"), "").expect("an empty file");
+        let good = "1\n00:00:01,000 --> 00:00:02,000\nHi\n";
+        let name = |v: &str| find_subtitle(&dir.join(v)).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        assert_eq!(name("m.mkv"), None, "only broken or junk files: nothing is taken (and nothing fails)");
+        std::fs::write(dir.join("m.srt"), good).expect("a good file");
+        assert_eq!(name("m.mkv").as_deref(), Some("m.srt"), "the good one is taken although the broken one is named closer");
+        assert!(looks_like_subtitle("srt", good.as_bytes()));
+        assert!(!looks_like_subtitle("srt", b"<html>"));
+        assert!(!looks_like_subtitle("srt", b""));
+        assert!(looks_like_subtitle("sub", &[1, 2, 3]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn it_finds_the_subtitle_that_belongs_to_a_video() {
         let dir = temp("subs");
         make(&dir, &["a.mkv", "a.srt", "a.en.srt", "b.mkv", "b.EN.ASS", "c.mkv", "other.srt", "ab.srt"]);
+        // The subtitle files must hold something that looks like a subtitle to be taken.
+        for name in ["a.srt", "a.en.srt", "b.EN.ASS", "other.srt", "ab.srt"] {
+            std::fs::write(dir.join(name), "1\n00:00:01,000 --> 00:00:02,000\nHello\n[Script Info]\nDialogue: x\n").expect("write subtitle");
+        }
         let name = |v: &str| find_subtitle(&dir.join(v)).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
         assert_eq!(name("a.mkv").as_deref(), Some("a.srt"), "exact name wins over a language-tagged one");
         assert_eq!(name("b.mkv").as_deref(), Some("b.EN.ASS"), "language tag and capitalisation are fine");

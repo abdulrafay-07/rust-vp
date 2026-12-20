@@ -120,6 +120,9 @@ pub struct App {
     /// The seek-bar preview picture as an egui texture, and the moment it shows.
     preview_texture: Option<(f64, egui::TextureHandle)>,
     online: Online,
+    /// The name of a subtitle the app picked by itself (beside the video): if the player cannot read it,
+    /// that is not worth a red message, only the ones the user chose are.
+    auto_subtitle: Option<String>,
     /// Fullscreen: when the mouse last moved (the controls and the cursor hide after a pause).
     last_pointer_move: Instant,
     last_pointer_pos: Option<egui::Pos2>,
@@ -192,6 +195,7 @@ impl App {
             subtitle_lookup: None,
             preview_texture: None,
             online: Online::Closed,
+            auto_subtitle: None,
             settings,
         };
         app.playlist.set_shuffle(app.settings.shuffle);
@@ -880,6 +884,10 @@ impl eframe::App for App {
         if let Ok(player) = &mut self.player {
             for event in player.poll_events() {
                 match event {
+                    PlayerEvent::Error(text) if self.auto_subtitle.as_deref().is_some_and(|name| text.contains(name)) => {
+                        // The subtitle found beside the video could not be read: skip it quietly.
+                        self.auto_subtitle = None;
+                    }
                     PlayerEvent::Error(text) => {
                         self.notice = Some(text);
                         // The file being opened could not be played: do not keep offering it, and
@@ -912,6 +920,7 @@ impl eframe::App for App {
                 self.loaded_file = player.state().file.map(|f| f.to_string_lossy().into_owned());
                 // A picture of the previous file must never show for the new one.
                 self.preview_texture = None;
+                self.auto_subtitle = None;
                 // A subtitle shift fits one file, not the next one.
                 if player.state().subtitle_delay != 0.0 {
                     player.set_subtitle_delay(0.0);
@@ -950,10 +959,12 @@ impl eframe::App for App {
             if let Some(found) = found {
                 let current = self.loaded_file.as_deref() == Some(file.as_str());
                 self.subtitle_lookup = None;
-                if let (true, Some(path), Ok(player)) = (current, found, &mut self.player)
-                    && let Err(error) = player.add_subtitle_file(&path)
-                {
-                    self.notice = Some(error.to_string());
+                if let (true, Some(path), Ok(player)) = (current, found, &mut self.player) {
+                    self.auto_subtitle = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                    if let Err(error) = player.add_subtitle_file(&path) {
+                        self.auto_subtitle = None;
+                        self.notice = Some(error.to_string());
+                    }
                 }
             }
         }
