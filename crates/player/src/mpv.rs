@@ -383,6 +383,9 @@ pub(crate) struct Mpv {
     handle: *mut MpvHandle,
     /// The boxed egui context the wake-up callback uses; freed after the handle is destroyed.
     wake: *mut egui::Context,
+    /// EXPERIMENT (issue 75): leave libmpv running at exit. Destroying it from the window's own
+    /// thread can deadlock while it owns a child window.
+    keep_at_exit: bool,
 }
 
 /// Where libmpv is expected: next to the running program.
@@ -427,6 +430,29 @@ impl Mpv {
         Self::start(dll, repaint, REQUIRED_OPTIONS, OPTIONAL_OPTIONS, OBSERVED)
     }
 
+    /// EXPERIMENT (issue 75): libmpv draws into the window wid itself with Direct3D, and decodes
+    /// without copying frames.
+    pub(crate) fn new_embedded(
+        dll: &Path,
+        repaint: &egui::Context,
+        wid: i64,
+    ) -> Result<Self, PlayerError> {
+        // Never unload the library: libmpv is left running when the program ends.
+        std::mem::forget(Api::load(dll)?);
+        let wid = wid.to_string();
+        let required = [("vo", "gpu"), ("volume-max", "150"), ("wid", wid.as_str())];
+        let mut optional = OPTIONAL_OPTIONS.to_vec();
+        optional.extend([
+            ("gpu-api", "d3d11"),
+            ("hwdec", "d3d11va,auto-safe"),
+            ("input-cursor", "no"),
+            ("cursor-autohide", "no"),
+        ]);
+        let mut mpv = Self::start(dll, repaint, &required, &optional, OBSERVED)?;
+        mpv.keep_at_exit = true;
+        Ok(mpv)
+    }
+
     /// Starts the second, silent instance that draws seek-bar previews. It follows no
     /// properties: the previews only need its load and seek events.
     pub(crate) fn new_for_thumbnails(
@@ -466,6 +492,7 @@ impl Mpv {
             api,
             handle,
             wake: ptr::null_mut(),
+            keep_at_exit: false,
         };
 
         for (name, value) in required {
@@ -895,6 +922,9 @@ unsafe fn node_flag(node: &RawNode) -> bool {
 
 impl Drop for Mpv {
     fn drop(&mut self) {
+        if self.keep_at_exit {
+            return;
+        }
         // SAFETY: `handle` came from mpv_create and is destroyed exactly once, here.
         unsafe { (self.api.terminate_destroy)(self.handle) };
         if !self.wake.is_null() {

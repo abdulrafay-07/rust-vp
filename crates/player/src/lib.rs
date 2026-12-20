@@ -22,6 +22,7 @@
 
 #![warn(missing_docs)]
 
+mod embed;
 mod mpv;
 mod thumbs;
 mod video;
@@ -375,6 +376,8 @@ pub struct Player {
     // main libmpv itself.
     thumbs: Option<thumbs::Thumbnailer>,
     video: Option<video::Video>,
+    /// EXPERIMENT (issue 75): the window libmpv draws into, instead of the OpenGL path.
+    child: Option<embed::ChildWindow>,
     mpv: Option<mpv::Mpv>,
     cache: Cache,
     /// Events produced by calls (such as a command that could not be queued), handed out by the
@@ -405,6 +408,16 @@ impl Player {
         let Some(gl_loader) = cc.get_proc_address.clone() else {
             return Err(PlayerError::NoGlContext);
         };
+        if let Some(child) = embed::ChildWindow::create(cc) {
+            let dll = mpv::dll_next_to_exe()?;
+            let mpv = mpv::Mpv::new_embedded(&dll, &cc.egui_ctx, child.id())?;
+            return Ok(Self {
+                child: Some(child),
+                mpv: Some(mpv),
+                egui_ctx: Some(cc.egui_ctx.clone()),
+                ..Self::with_defaults()
+            });
+        }
         let mpv = mpv::Mpv::new(&mpv::dll_next_to_exe()?, &cc.egui_ctx)?;
         let render = mpv.create_render_context(gl_loader, cc.egui_ctx.clone())?;
         Ok(Self {
@@ -422,6 +435,7 @@ impl Player {
             egui_ctx: None,
             thumbs_failed: false,
             video: None,
+            child: None,
             mpv: None,
             cache: Cache::new(),
             pending: Vec::new(),
@@ -771,6 +785,10 @@ impl Player {
     /// Draws the current video frame into `rect`, on a black background. Shows a short message
     /// while no file is loaded.
     pub fn paint(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        if let Some(child) = &mut self.child {
+            let playing = self.cache.state.file.is_some();
+            child.place(rect, ui.ctx().pixels_per_point(), playing);
+        }
         let painter = ui.painter();
         painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
         match (&self.video, &self.cache.state.file) {
