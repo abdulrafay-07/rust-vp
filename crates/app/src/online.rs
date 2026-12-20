@@ -275,21 +275,41 @@ fn printable(bytes: &[u8], limit: usize) -> String {
     bytes.iter().take(limit).map(|&b| if (0x20..0x7f).contains(&b) { b as char } else { '.' }).collect()
 }
 
-/// Downloads a subtitle (a zip file) and returns the subtitle inside: its extension (`srt`) and bytes.
-/// `want` is the season and episode of the video, if it is a series episode (see `extract_subtitle`).
-pub fn download(url: &str, want: Option<(u32, u32)>) -> Result<(String, Vec<u8>), String> {
-    let mut url = download_url(url).ok_or_else(|| "That subtitle has no usable download link.".to_owned())?;
+/// Why a download did not work. `refused` is true when SubDL answered 401 or 403 (it wants the key).
+struct DownloadFailure {
+    refused: bool,
+    text: String,
+}
+
+impl DownloadFailure {
+    fn other(text: impl Into<String>) -> Self {
+        Self { refused: false, text: text.into() }
+    }
+}
+
+/// The key may only ever be sent to SubDL's download server itself, in a header, never in the address.
+fn may_send_key_to(url: &str) -> bool {
+    url.starts_with("https://dl.subdl.com/")
+}
+
+/// Fetches the zip file at `url`. `key` is sent as the `x-api-key` header, only to `dl.subdl.com`.
+fn fetch_zip(url: &str, key: Option<&str>) -> Result<Vec<u8>, DownloadFailure> {
+    let mut url = url.to_owned();
     let agent = agent_with(false);
     let mut hops = 0;
     let mut reply = loop {
-        let reply = agent.get(&url).call().map_err(|e| explain(&e))?;
+        let mut request = agent.get(&url);
+        if let Some(key) = key.filter(|_| may_send_key_to(&url)) {
+            request = request.header("x-api-key", key);
+        }
+        let reply = request.call().map_err(|e| DownloadFailure::other(explain(&e)))?;
         if reply.status().is_redirection() {
             // Followed only to SubDL's own addresses, a few times.
             hops += 1;
             let next = reply.headers().get("location").and_then(|v| v.to_str().ok()).filter(|l| is_subdl_address(l));
             match next {
                 Some(next) if hops <= MAX_REDIRECTS => url = next.to_owned(),
-                _ => return Err("SubDL sent the download somewhere unexpected, so it was not fetched.".to_owned()),
+                _ => return Err(DownloadFailure::other("SubDL sent the download somewhere unexpected, so it was not fetched.")),
             }
             continue;
         }
@@ -306,14 +326,32 @@ pub fn download(url: &str, want: Option<(u32, u32)>) -> Result<(String, Vec<u8>)
         .with_config()
         .limit(MAX_ZIP_BYTES)
         .read_to_vec()
-        .map_err(|_| "The subtitle download failed or was too large.".to_owned())?;
+        .map_err(|_| DownloadFailure::other("The subtitle download failed or was too large."))?;
     if !status.is_success() {
         let token = token.map(|t| format!(", download token: {t}")).unwrap_or_default();
-        return Err(format!("SubDL refused the download (HTTP {}{token}). It said: {}", status.as_u16(), printable(&bytes, 120)));
+        return Err(DownloadFailure {
+            refused: matches!(status.as_u16(), 401 | 403),
+            text: format!("SubDL refused the download (HTTP {}{token}). It said: {}", status.as_u16(), printable(&bytes, 120)),
+        });
     }
     if !bytes.starts_with(b"PK") {
-        return Err(format!("SubDL did not send a zip file. It sent: {}", printable(&bytes, 120)));
+        return Err(DownloadFailure::other(format!("SubDL did not send a zip file. It sent: {}", printable(&bytes, 120))));
     }
+    Ok(bytes)
+}
+
+/// Downloads a subtitle (a zip file) and returns the subtitle inside: its extension (`srt`) and bytes.
+/// `want` is the season and episode of the video, if it is a series episode (see `extract_subtitle`).
+/// The download is tried without the key first (it works from many internet connections and does not
+/// use the app's shared download allowance); only if SubDL refuses it (401 or 403) is it tried once more
+/// with the app's key in a header.
+pub fn download(url: &str, want: Option<(u32, u32)>, key: Option<&str>) -> Result<(String, Vec<u8>), String> {
+    let url = download_url(url).ok_or_else(|| "That subtitle has no usable download link.".to_owned())?;
+    let bytes = match fetch_zip(&url, None) {
+        Ok(bytes) => bytes,
+        Err(first) if first.refused && key.is_some() => fetch_zip(&url, key).map_err(|second| second.text)?,
+        Err(failure) => return Err(failure.text),
+    };
     extract_subtitle(&bytes, want)
 }
 
@@ -498,6 +536,15 @@ mod tests {
         let single = zip_with(&[("whatever.srt", b"only")]);
         assert_eq!(extract_subtitle(&single, Some((2, 5))).map(|(_, d)| d), Ok(b"only".to_vec()), "one file is taken as it is");
         assert!(name_has_episode("show.2x05.ass", 2, 5) && !name_has_episode("show.s02e050.srt", 2, 5));
+    }
+
+    #[test]
+    fn the_key_goes_only_to_the_download_server() {
+        assert!(may_send_key_to("https://dl.subdl.com/subtitle/1.zip"));
+        assert!(!may_send_key_to("https://api.subdl.com/subtitle/1.zip"));
+        assert!(!may_send_key_to("https://dl.subdl.com.evil.example/subtitle/1.zip"));
+        assert!(!may_send_key_to("http://dl.subdl.com/subtitle/1.zip"));
+        assert!(!may_send_key_to("https://evil.example/https://dl.subdl.com/"));
     }
 
     #[test]
