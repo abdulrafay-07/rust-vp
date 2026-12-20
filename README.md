@@ -35,6 +35,9 @@ The **Audio** and **Subtitles** menus switch tracks; subtitle files can be loade
 menu or dropped on the window. A subtitle file with the same name as the video (`movie.srt`) is loaded
 automatically, also for the videos of a dropped folder.
 
+Starting rust-vp again (for example by opening another video from Explorer) uses the window that is already
+open instead of opening a second one.
+
 ## What it remembers, and where
 
 Volume, mute, shuffle, repeat, the last 10 files you opened, and where you stopped in each file are

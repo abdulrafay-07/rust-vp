@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // no console window in release builds
 //! rust-vp app shell (Claude B). Window + controls bar. Video comes from `rust-vp-player` (Claude A).
+mod instance;
 mod media;
 mod online;
 mod playlist;
@@ -16,8 +17,13 @@ fn main() -> eframe::Result {
         .filter(|path| path.exists()) // nothing to play for paths that do not exist
         .partition(|path| path.is_dir());
     files.extend(media::scan_folders(&folders));
-    // Read the settings once, before the window exists: they say where the window was last time.
+    // One window only: if the program is already running, hand it the files and quit.
     let config = settings::config_file();
+    let primary = match instance::claim(&files, config.as_deref().and_then(std::path::Path::parent)) {
+        instance::Role::Forwarded => return Ok(()),
+        instance::Role::Primary(primary) => primary,
+    };
+    // Read the settings once, before the window exists: they say where the window was last time.
     let loaded = config.as_deref().map(settings::load);
     let saved_window = loaded.as_ref().and_then(|l| l.settings.window.clone());
     let options = eframe::NativeOptions {
@@ -34,6 +40,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "rust-vp",
         options,
-        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, files, config, loaded)))),
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, files, config, loaded, primary)))),
     )
 }
