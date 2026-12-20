@@ -375,9 +375,7 @@ pub fn normalize_subtitle(extension: &str, data: Vec<u8>) -> Result<Vec<u8>, Str
     } else {
         data.strip_prefix(&[0xEF, 0xBB, 0xBF]).map(<[u8]>::to_vec).unwrap_or(data)
     };
-    let head = String::from_utf8_lossy(&text[..text.len().min(8192)]).to_lowercase();
-    let looks_right = head.contains("-->") || head.contains("dialogue:") || head.contains("[script info]") || head.contains("webvtt");
-    if looks_right {
+    if crate::media::looks_like_subtitle(extension, &text[..text.len().min(8192)]) {
         Ok(text)
     } else if text.iter().all(u8::is_ascii_whitespace) {
         Err("SubDL sent an empty subtitle file. Try another one from the list.".to_owned())
