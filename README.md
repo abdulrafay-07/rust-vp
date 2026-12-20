@@ -25,7 +25,7 @@ Open files with **Open** (or `Ctrl+O`), drag them onto the window, or give them 
 | M | mute |
 | F, Esc | fullscreen, leave fullscreen |
 | N, P | next, previous file |
-| G, H | subtitles 0.1 s earlier / later (the Subtitles menu also has the size) |
+| G, H | subtitles 0.1 s earlier / later (hold Shift for 1 s; the Subtitles menu has bigger steps and the size) |
 | [ , ] , = | slower, faster, normal speed |
 | L | show / hide the playlist |
 | S, R | shuffle, cycle repeat (off / all / one) |
