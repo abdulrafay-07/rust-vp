@@ -352,7 +352,38 @@ pub fn download(url: &str, want: Option<(u32, u32)>, key: Option<&str>) -> Resul
         Err(first) if first.refused && key.is_some() => fetch_zip(&url, key).map_err(|second| second.text)?,
         Err(failure) => return Err(failure.text),
     };
-    extract_subtitle(&bytes, want)
+    let (extension, data) = extract_subtitle(&bytes, want)?;
+    let data = normalize_subtitle(&extension, data)?;
+    Ok((extension, data))
+}
+
+/// Makes a downloaded text subtitle something the player can read, or says why it cannot: UTF-16 text is
+/// converted to UTF-8, a byte order mark is dropped, and a file that does not look like a subtitle at all
+/// (an empty file, a web page) is refused instead of being saved and then failing to load.
+pub fn normalize_subtitle(extension: &str, data: Vec<u8>) -> Result<Vec<u8>, String> {
+    if !matches!(extension, "srt" | "vtt" | "ass" | "ssa") {
+        return Ok(data);
+    }
+    let text = if data.starts_with(&[0xFF, 0xFE]) || data.starts_with(&[0xFE, 0xFF]) {
+        let little = data.starts_with(&[0xFF, 0xFE]);
+        // Pairs of bytes after the two-byte mark; a stray last byte is ignored.
+        let units: Vec<u16> = (2..data.len().saturating_sub(1))
+            .step_by(2)
+            .map(|at| if little { u16::from_le_bytes([data[at], data[at + 1]]) } else { u16::from_be_bytes([data[at], data[at + 1]]) })
+            .collect();
+        String::from_utf16_lossy(&units).into_bytes()
+    } else {
+        data.strip_prefix(&[0xEF, 0xBB, 0xBF]).map(<[u8]>::to_vec).unwrap_or(data)
+    };
+    let head = String::from_utf8_lossy(&text[..text.len().min(8192)]).to_lowercase();
+    let looks_right = head.contains("-->") || head.contains("dialogue:") || head.contains("[script info]") || head.contains("webvtt");
+    if looks_right {
+        Ok(text)
+    } else if text.iter().all(u8::is_ascii_whitespace) {
+        Err("SubDL sent an empty subtitle file. Try another one from the list.".to_owned())
+    } else {
+        Err("That download does not look like a subtitle file. Try another one from the list.".to_owned())
+    }
 }
 
 /// Whether a file name inside a zip is for this season and episode (`S02E05`, `2x05`).
@@ -536,6 +567,24 @@ mod tests {
         let single = zip_with(&[("whatever.srt", b"only")]);
         assert_eq!(extract_subtitle(&single, Some((2, 5))).map(|(_, d)| d), Ok(b"only".to_vec()), "one file is taken as it is");
         assert!(name_has_episode("show.2x05.ass", 2, 5) && !name_has_episode("show.s02e050.srt", 2, 5));
+    }
+
+    #[test]
+    fn downloaded_subtitles_are_made_readable_or_refused() {
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+        assert_eq!(normalize_subtitle("srt", srt.as_bytes().to_vec()), Ok(srt.as_bytes().to_vec()));
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend_from_slice(srt.as_bytes());
+        assert_eq!(normalize_subtitle("srt", bom), Ok(srt.as_bytes().to_vec()), "BOM dropped");
+        let mut utf16 = vec![0xFF, 0xFE];
+        for unit in srt.encode_utf16() {
+            utf16.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert_eq!(normalize_subtitle("srt", utf16), Ok(srt.as_bytes().to_vec()), "UTF-16 converted");
+        assert!(normalize_subtitle("srt", b"   \n".to_vec()).is_err());
+        assert!(normalize_subtitle("srt", b"<html>nope</html>".to_vec()).is_err());
+        assert!(normalize_subtitle("ass", b"[Script Info]\nTitle: x\n".to_vec()).is_ok());
+        assert_eq!(normalize_subtitle("sub", vec![1, 2, 3]), Ok(vec![1, 2, 3]), "picture formats pass untouched");
     }
 
     #[test]

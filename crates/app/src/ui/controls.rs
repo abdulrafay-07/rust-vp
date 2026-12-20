@@ -204,11 +204,17 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.label(format!("Delay {}", delay_label(state.subtitle_delay)));
-                        if ui.button("Earlier").clicked() {
-                            actions.push(Action::SubtitleDelayBy(-SUBTITLE_DELAY_STEP));
+                        // Earlier (minus) on the left, later (plus) on the right; big steps for subtitles
+                        // that are seconds off, small ones for the last touch.
+                        for (label, step) in [("-5 s", -5.0), ("-1 s", -1.0), ("-0.1", -SUBTITLE_DELAY_STEP)] {
+                            if ui.button(label).clicked() {
+                                actions.push(Action::SubtitleDelayBy(step));
+                            }
                         }
-                        if ui.button("Later").clicked() {
-                            actions.push(Action::SubtitleDelayBy(SUBTITLE_DELAY_STEP));
+                        for (label, step) in [("+0.1", SUBTITLE_DELAY_STEP), ("+1 s", 1.0), ("+5 s", 5.0)] {
+                            if ui.button(label).clicked() {
+                                actions.push(Action::SubtitleDelayBy(step));
+                            }
                         }
                         if ui.button("Reset").clicked() {
                             actions.push(Action::SubtitleDelayReset);

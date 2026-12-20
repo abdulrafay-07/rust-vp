@@ -558,8 +558,10 @@ impl App {
             if i.key_pressed(egui::Key::OpenBracket) { out.push(Action::StepSpeed(false)); }
             if i.key_pressed(egui::Key::CloseBracket) { out.push(Action::StepSpeed(true)); }
             // G: subtitles earlier, H: later (like VLC's G and H).
-            if i.key_pressed(egui::Key::G) { out.push(Action::SubtitleDelayBy(-actions::SUBTITLE_DELAY_STEP)); }
-            if i.key_pressed(egui::Key::H) { out.push(Action::SubtitleDelayBy(actions::SUBTITLE_DELAY_STEP)); }
+            // Shift makes the step ten times bigger (1 s instead of 0.1 s).
+            let delay_step = if i.modifiers.shift { 1.0 } else { actions::SUBTITLE_DELAY_STEP };
+            if i.key_pressed(egui::Key::G) { out.push(Action::SubtitleDelayBy(-delay_step)); }
+            if i.key_pressed(egui::Key::H) { out.push(Action::SubtitleDelayBy(delay_step)); }
             if i.key_pressed(egui::Key::Equals) { out.push(Action::SetSpeed(1.0)); }
             if i.key_pressed(egui::Key::N) { out.push(Action::Next); }
             if i.key_pressed(egui::Key::P) { out.push(Action::Prev); }
