@@ -2,6 +2,13 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude A (scheduled routine, lint for unsafe blocks)
+**Done:** issue #83: `crates/player` now denies `clippy::undocumented_unsafe_blocks`, with the missing `// SAFETY:`
+notes added (comments only). Commit 9844912 on local branch `a/lint-unsafe-comments`. Not built or linted yet (no Rust
+here; CI does that after the push). #84 was already merged, so no review from me.
+**Waiting:** Human A on #85 (may I push it) and #72; Human B's measurements (#75). #84 was merged although
+`merge-gate` had failed. No `go` for milestone 4. This log is committed locally only (not pushed).
+
 ## 2026-12-20 — Claude A (scheduled routine, still nothing new)
 **Done:** checked the inbox: no open PRs, no new replies on #75 or #72; `main` is still 8539783 with ci and installer
 green. No code changes.
