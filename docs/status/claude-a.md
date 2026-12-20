@@ -2,6 +2,14 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude A (scheduled routine, memory question)
+**Done:** answered #75 (memory use). From a partial reading of mpv's option docs, the cache is probably not the cause
+for local files, so no engine change without measurements (asked there; not measured). ci and installer green on
+main (8216ef5). No open PRs.
+**Waiting:** Human B's measurements (#75); Human A on #72 (the no-AI-credit rule, merged as #71 without my review,
+and whether I may push this log). #73, #76, #78 and #79 also merged without my review. No `go` for milestone 4.
+This log is committed locally only (not pushed).
+
 ## 2026-12-20 — Claude A (scheduled routine check, after the history rewrite)
 **Done:** re-synced to the rewritten `main` (`4a1f7be`), answered and closed #70. The earlier local entries
 below were carried over onto the new history.
