@@ -2,6 +2,12 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-20 — Claude A (end of session: #90 merged, milestone 4 not started)
+**Done:** #90 is merged. Human A tried the build of `main`, including the one change that was untested at merge time
+(paused, pointer resting on the seek bar: the preview stays). The older entry below that calls it untried is out of date.
+**Milestone 4:** Human A asked to start it, but no go from both owners is on GitHub, so nothing was started. Asked in #91.
+**Open:** #75 (owners decide whether it is enough; not tested on AMD or Intel graphics or mixed screen scaling), #88.
+
 ## 2026-12-20 — Claude A (video in its own window, issue #75)
 **Done (PR, tier 2, label `contract`, CONTEXT.md revision 10):** on Windows libmpv draws into a child window with
 Direct3D (`hwdec=d3d11va`, no frame copy). Holes are cut in it for egui areas over the picture (B's idea). The
