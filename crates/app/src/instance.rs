@@ -1,0 +1,259 @@
+//! One window only: when a second copy of the program is started (for example by opening another video
+//! from Explorer), it hands its files to the copy that is already running and quits, so that there is
+//! one window, one playlist and one settings file.
+//!
+//! How: the first copy listens on a local port (127.0.0.1 only) and writes the port and a secret into
+//! `instance.json` next to the settings. A later copy reads that file, connects, sends the secret and the
+//! file names, and exits. A file that names a dead copy (nobody answers) is simply replaced. Only the
+//! standard library is used; nothing leaves this PC.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+
+const FILE_NAME: &str = "instance.json";
+const HELLO: &str = "RUSTVP1";
+const MAX_PATHS: usize = 2000;
+const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(600);
+const IO_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a new copy waits, after claiming the place, to see whether a copy started at the same moment won.
+const SETTLE: Duration = Duration::from_millis(120);
+
+/// What this copy of the program is.
+pub enum Role {
+    /// The first copy: opens its window and listens for later copies.
+    Primary(Primary),
+    /// A later copy: its files were handed over, it has nothing more to do.
+    Forwarded,
+}
+
+/// The right to be the one window (not yet listening).
+pub struct Primary {
+    listener: Option<TcpListener>,
+    info: Option<PathBuf>,
+    token: String,
+}
+
+/// The listening side, kept by the app. Dropping it gives the place back.
+pub struct Listening {
+    pub files: Receiver<Vec<PathBuf>>,
+    info: Option<PathBuf>,
+    token: String,
+}
+
+impl Primary {
+    /// Starts listening. `wake` is called after each batch of files arrives (to repaint the window).
+    pub fn listen(mut self, wake: impl Fn() + Send + 'static) -> Listening {
+        let (sender, files) = mpsc::channel();
+        if let Some(listener) = self.listener.take() {
+            let token = self.token.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    if let Some(paths) = read_request(stream, &token) {
+                        if sender.send(paths).is_err() {
+                            return; // the app is gone
+                        }
+                        wake();
+                    }
+                }
+            });
+        }
+        Listening { files, info: self.info.take(), token: std::mem::take(&mut self.token) }
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        // Only remove the file if it still names this copy.
+        if let Some(info) = &self.info
+            && read_info(info).is_some_and(|(_, token)| token == self.token)
+        {
+            let _ = std::fs::remove_file(info);
+        }
+    }
+}
+
+/// Decides whether this is the first copy, or hands `files` to the one that is running. `dir` is the folder of
+/// the settings (`None`: no place to keep the file, so there is no single-window logic and this copy runs).
+pub fn claim(files: &[PathBuf], dir: Option<&Path>) -> Role {
+    let primary_without = || Role::Primary(Primary { listener: None, info: None, token: String::new() });
+    let Some(dir) = dir else { return primary_without() };
+    let info = dir.join(FILE_NAME);
+
+    if forward_to_running(&info, files) {
+        return Role::Forwarded;
+    }
+    // Nobody (alive) there: take the place.
+    let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) else { return primary_without() };
+    let Ok(address) = listener.local_addr() else { return primary_without() };
+    let token = random_token();
+    if std::fs::create_dir_all(dir).is_err() || write_info(&info, address.port(), &token).is_err() {
+        return primary_without();
+    }
+    // Two copies started in the same moment both get here: the one written last wins, the other hands over.
+    std::thread::sleep(SETTLE);
+    if read_info(&info).is_some_and(|(_, written)| written != token) && forward_to_running(&info, files) {
+        return Role::Forwarded;
+    }
+    Role::Primary(Primary { listener: Some(listener), info: Some(info), token })
+}
+
+/// Tries to hand the files to the copy named in `info`. True if it answered "ok".
+fn forward_to_running(info: &Path, files: &[PathBuf]) -> bool {
+    let Some((port, token)) = read_info(info) else { return false };
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) else { return false };
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    if stream.write_all(encode_request(&token, files).as_bytes()).is_err() {
+        return false;
+    }
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer).is_ok() && answer.trim() == "ok"
+}
+
+/// The text sent to the running copy: a greeting, the secret, one path per line, and a closing dot.
+fn encode_request(token: &str, files: &[PathBuf]) -> String {
+    let mut text = format!("{HELLO}\n{token}\n");
+    for file in files.iter().take(MAX_PATHS) {
+        let path = file.to_string_lossy();
+        if !path.contains('\n') && !path.contains('\r') {
+            text.push_str(&path);
+            text.push('\n');
+        }
+    }
+    text.push_str(".\n");
+    text
+}
+
+/// Reads one request; the paths if the greeting and the secret are right. Answers "ok" or "no".
+fn read_request(mut stream: TcpStream, token: &str) -> Option<Vec<PathBuf>> {
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    let paths = parse_request(BufReader::new((&stream).take(MAX_REQUEST_BYTES)), token);
+    let _ = stream.write_all(if paths.is_some() { b"ok\n" } else { b"no\n" });
+    paths
+}
+
+fn parse_request(reader: impl BufRead, token: &str) -> Option<Vec<PathBuf>> {
+    let mut lines = reader.lines().map_while(Result::ok);
+    if lines.next()? != HELLO || lines.next()? != token {
+        return None;
+    }
+    let mut paths = Vec::new();
+    for line in lines {
+        if line == "." {
+            return Some(paths);
+        }
+        if paths.len() >= MAX_PATHS {
+            break;
+        }
+        // Only what exists: a request cannot make the player open something that is not there.
+        let path = PathBuf::from(line);
+        if path.is_absolute() && path.exists() {
+            paths.push(path);
+        }
+    }
+    None
+}
+
+fn read_info(info: &Path) -> Option<(u16, String)> {
+    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(info).ok()?).ok()?;
+    let port = u16::try_from(value.get("port")?.as_u64()?).ok()?;
+    let token = value.get("token")?.as_str()?.to_owned();
+    (port != 0 && !token.is_empty()).then_some((port, token))
+}
+
+fn write_info(info: &Path, port: u16, token: &str) -> std::io::Result<()> {
+    let text = serde_json::json!({ "port": port, "token": token }).to_string();
+    let temporary = info.with_extension("json.tmp");
+    std::fs::write(&temporary, text)?;
+    std::fs::rename(&temporary, info)
+}
+
+/// A secret that other programs on this PC cannot guess: random bits from the system (each `RandomState`
+/// is seeded by the operating system) mixed with the time.
+fn random_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    (0..3)
+        .map(|round: u128| {
+            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+            hasher.write_u128(nanos.wrapping_add(round));
+            hasher.write_u32(std::process::id());
+            format!("{:016x}", hasher.finish())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rust-vp-instance-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create the temp dir");
+        dir
+    }
+
+    #[test]
+    fn a_request_needs_the_right_secret_and_existing_files() {
+        let dir = temp("parse");
+        let file = dir.join("a.mkv");
+        std::fs::write(&file, b"x").expect("write");
+        let good = encode_request("secret", &[file.clone(), dir.join("missing.mkv")]);
+        assert_eq!(parse_request(good.as_bytes(), "secret"), Some(vec![file]), "the missing file is dropped");
+        assert_eq!(parse_request(good.as_bytes(), "other"), None, "wrong secret");
+        assert_eq!(parse_request(b"HELLO\nsecret\n.\n".as_slice(), "secret"), None, "wrong greeting");
+        assert_eq!(parse_request(b"RUSTVP1\nsecret\n/never/ended\n".as_slice(), "secret"), None, "no closing dot");
+        assert_eq!(parse_request(b"RUSTVP1\nsecret\nrelative.mkv\n.\n".as_slice(), "secret"), Some(vec![]), "relative paths are dropped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_second_copy_hands_its_files_to_the_first() {
+        let dir = temp("two");
+        let video = dir.join("film.mkv");
+        std::fs::write(&video, b"x").expect("write");
+
+        let Role::Primary(first) = claim(&[], Some(&dir)) else { panic!("the first copy must become the primary") };
+        let listening = first.listen(|| {});
+        assert!(dir.join(FILE_NAME).exists());
+
+        assert!(matches!(claim(std::slice::from_ref(&video), Some(&dir)), Role::Forwarded), "the second copy hands over");
+        let received = listening.files.recv_timeout(Duration::from_secs(3)).expect("the first copy gets the files");
+        assert_eq!(received, vec![video]);
+
+        drop(listening);
+        assert!(!dir.join(FILE_NAME).exists(), "the place is given back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_left_by_a_dead_copy_is_replaced() {
+        let dir = temp("stale");
+        // Nobody listens on this port (a port number that was just free, then closed).
+        let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind").local_addr().expect("addr").port();
+        write_info(&dir.join(FILE_NAME), closed, "old").expect("write");
+        assert!(matches!(claim(&[], Some(&dir)), Role::Primary(_)), "a dead copy does not block a new one");
+        let (_, token) = read_info(&dir.join(FILE_NAME)).expect("a new info file");
+        assert_ne!(token, "old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_a_settings_folder_the_program_just_runs() {
+        assert!(matches!(claim(&[], None), Role::Primary(_)));
+    }
+
+    #[test]
+    fn tokens_are_long_and_different() {
+        let (a, b) = (random_token(), random_token());
+        assert_eq!(a.len(), 48);
+        assert_ne!(a, b);
+    }
+}

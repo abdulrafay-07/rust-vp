@@ -120,6 +120,10 @@ pub struct App {
     /// The seek-bar preview picture as an egui texture, and the moment it shows.
     preview_texture: Option<(f64, egui::TextureHandle)>,
     online: Online,
+    /// Files that later copies of the program hand over (see `instance.rs`).
+    instance: Option<crate::instance::Listening>,
+    started: Instant,
+    last_forward: Option<Instant>,
     /// The name of a subtitle the app picked by itself (beside the video): if the player cannot read it,
     /// that is not worth a red message, only the ones the user chose are.
     auto_subtitle: Option<String>,
@@ -156,6 +160,7 @@ impl App {
         files: Vec<PathBuf>,
         config: Option<PathBuf>,
         loaded: Option<settings::Loaded>,
+        primary: crate::instance::Primary,
     ) -> Self {
         theme::apply(&cc.egui_ctx);
         // Any seed will do for shuffling; the clock gives a different order every run.
@@ -195,6 +200,12 @@ impl App {
             subtitle_lookup: None,
             preview_texture: None,
             online: Online::Closed,
+            instance: Some(primary.listen({
+                let ctx = cc.egui_ctx.clone();
+                move || ctx.request_repaint()
+            })),
+            started: Instant::now(),
+            last_forward: None,
             auto_subtitle: None,
             settings,
         };
@@ -479,6 +490,25 @@ impl App {
                     }
                 }
             });
+        actions
+    }
+
+    /// Files handed over by a second copy of the program: they play in this window, which comes to the front.
+    /// Several files opened together (Explorer starts one copy per file) are added to each other, not replaced.
+    fn poll_forwarded(&mut self, ctx: &egui::Context) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let batches: Vec<Vec<PathBuf>> = self.instance.as_ref().map(|i| i.files.try_iter().collect()).unwrap_or_default();
+        for files in batches {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if files.is_empty() {
+                continue;
+            }
+            let together = self.started.elapsed() < Duration::from_secs(3)
+                || self.last_forward.is_some_and(|at| at.elapsed() < Duration::from_millis(1500));
+            self.last_forward = Some(Instant::now());
+            actions.push(if together && !self.playlist.is_empty() { Action::AddFiles(files) } else { Action::OpenFiles(files) });
+        }
         actions
     }
 
@@ -871,6 +901,7 @@ impl eframe::App for App {
             self.persist();
         }
         self.saver = None;
+        self.instance = None; // gives the place back to the next copy
         self.player = Err(PlayerError::NoGlContext); // placeholder: the window is closing
     }
 
@@ -1034,6 +1065,7 @@ impl eframe::App for App {
         pending.extend(self.poll_dialog());
         pending.extend(self.poll_scan());
         pending.extend(self.poll_online());
+        pending.extend(self.poll_forwarded(&ctx));
 
         // Notice bar above the picture, so errors never cover the video.
         let startup_error = self.player.as_ref().err().map(ToString::to_string);
