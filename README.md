@@ -28,15 +28,13 @@ Plays nearly everything, remembers where you stopped, and keeps out of your way.
 
 ## 📥 Install
 
-1. Get **`rust-vp-setup.exe`** (the installer) and run it. It installs for your user only, so **no administrator rights are needed**.
+1. Download **[`rust-vp-setup.exe`](https://github.com/frenzyali/rust-vp/releases/latest/download/rust-vp-setup.exe)** from the [latest release](https://github.com/frenzyali/rust-vp/releases/latest) and run it. It installs for your user only, so **no administrator rights are needed**.
 2. It adds a Start menu entry (and a desktop shortcut if you tick the box) and lists rust-vp in the **Open with** menu of video and audio files.
 3. To make it your default player: right-click a video, *Open with* → *Choose another app* → rust-vp → *Always* (or *Settings → Apps → Default apps*). Windows does not let an installer do that silently.
 
 Uninstall from *Settings → Apps*; your settings file is left alone.
 
 > **Windows may say "unknown publisher"** the first time, because the program is not code-signed yet. See the [code signing policy](#-code-signing-policy).
-
-Until a public *Releases* page exists, the installer is the `rust-vp-installer` download of the latest *installer* run on the [Actions tab](https://github.com/frenzyali/rust-vp/actions/workflows/installer.yml) (GitHub asks you to sign in to download those).
 
 ## ▶️ Use it
 
