@@ -193,10 +193,13 @@ pub fn show(ui: &mut egui::Ui, state: Option<&PlaybackState>, ctl: &mut Controls
                     ui.close();
                 }
                 if state.is_some_and(|s| s.file.is_some())
-                    && crate::online::api_key().is_some()
                     && ui.button("Find subtitles online...").clicked()
                 {
                     actions.push(Action::OnlineFind);
+                    ui.close();
+                }
+                if ui.button("SubDL key...").clicked() {
+                    actions.push(Action::OnlineKey);
                     ui.close();
                 }
                 if let Some(state) = state {

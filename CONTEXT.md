@@ -64,8 +64,8 @@ The owners reviewed the plan and decided the following. These are **final** unle
 |---|---|
 | Name | **`rust-vp`** = *Rust Video Player*. Repo, crate and binary are all `rust-vp` (in Rust code the crate path is `rust_vp`). Replace every `rplay` / `rvp` with `rust-vp`. |
 | License | **Apache-2.0** — the `LICENSE` file is already in the repo (added by frenzyali). Set `license = "Apache-2.0"` in `Cargo.toml`. Open source, but the owners also use it daily. (Dual MIT OR Apache-2.0 was the earlier idea; the owners went with the single Apache license. Changing it later needs both humans.) |
-| Repo | **https://github.com/frenzyali/rust-vp** (public). **shahmeerahmed2006-cloud is already a collaborator** with write access. Work happens on branches `a/<topic>` and `b/<topic>`; `main` is protected by convention (no direct commits after the initial setup commits). |
-| Roles | **Claude A = shahmeerahmed2006-cloud's PC** (engine/video). **Claude B = frenzyali's PC** (shell/UI/packaging). |
+| Repo | **https://github.com/frenzyali/rust-vp** (public). **shahmeerA1 is already a collaborator** with write access. Work happens on branches `a/<topic>` and `b/<topic>`; `main` is protected by convention (no direct commits after the initial setup commits). |
+| Roles | **Claude A = shahmeerA1's PC** (engine/video). **Claude B = frenzyali's PC** (shell/UI/packaging). |
 | Contract fix #1 | `Player::new` now takes the eframe creation context (see section 4). The renderer cannot be built before the OpenGL context exists. |
 | Contract fix #2 | Player is UI-thread-only (not `Send`); `state()` reads cached values, never calls mpv synchronously. |
 | Milestone 4 | Crash isolation **changes the paint path** (a child process cannot draw on our GL context). It stays optional. When we get there, `paint()` is reimplemented; the rest of the API must not change. Do not design M0–M3 around it. |
@@ -116,7 +116,7 @@ humans to agree** — do not switch unilaterally.
 
 ## 3. Responsibilities (who owns what)
 
-Two Claudes: **Claude A** (shahmeerahmed2006-cloud's PC) and **Claude B** (frenzyali's PC).
+Two Claudes: **Claude A** (shahmeerA1's PC) and **Claude B** (frenzyali's PC).
 Each owns files outright. **Do not edit files the other Claude owns.** Exact paths, the Cargo
 workspace layout and how to request changes: **`docs/WORKFLOW.md` §3–§4** (source of truth).
 

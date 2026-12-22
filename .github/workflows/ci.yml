@@ -20,9 +20,6 @@ jobs:
       - run: cargo test --workspace --locked
       - name: Release build for the dev artifact (a debug egui app is far too slow to test with)
         if: github.ref == 'refs/heads/main'
-        env:
-          # The app's SubDL key for "Find subtitles online" (GitHub secret; empty = the menu entry is hidden).
-          SUBDL_API_KEY: ${{ secrets.SUBDL_API_KEY }}
         run: cargo build --release --locked -p rust-vp
       - name: Package dev build (app + pinned libmpv + license texts)
         if: github.ref == 'refs/heads/main'

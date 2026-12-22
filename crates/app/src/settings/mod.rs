@@ -35,7 +35,7 @@ fn same_path_with(a: &str, b: &str, ignore_case: bool) -> bool {
 }
 
 /// The keys this version knows. Anything else in the file (written by a newer version) is kept.
-const KNOWN_KEYS: &[&str] = &["volume", "muted", "shuffle", "repeat", "recent", "resume", "window", "online_subtitles", "online_language"];
+const KNOWN_KEYS: &[&str] = &["volume", "muted", "shuffle", "repeat", "recent", "resume", "window", "online_subtitles", "online_language", "subdl_key"];
 
 /// Where one file was left off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90,6 +90,8 @@ pub struct Settings {
     pub online_subtitles: bool,
     /// Language code asked for in the online search (a SubDL code such as `EN`).
     pub online_language: String,
+    /// The user's own SubDL key for the online search; empty = not given yet.
+    pub subdl_key: String,
     /// Keys from a newer version of the app, written back unchanged.
     extra: Map<String, Value>,
 }
@@ -106,6 +108,7 @@ impl Default for Settings {
             window: None,
             online_subtitles: false,
             online_language: "EN".to_owned(),
+            subdl_key: String::new(),
             extra: Map::new(),
         }
     }
@@ -145,6 +148,7 @@ impl Settings {
                 .and_then(Value::as_str)
                 .filter(|code| (1..=8).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
                 .map_or(defaults.online_language, str::to_owned),
+            subdl_key: object.get("subdl_key").and_then(Value::as_str).and_then(crate::online::clean_key).unwrap_or_default(),
             extra: object.iter().filter(|(k, _)| !KNOWN_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(),
         };
         settings.sanitize();
@@ -161,6 +165,7 @@ impl Settings {
         object.insert("resume".into(), serde_json::to_value(&self.resume).unwrap_or(Value::Null));
         object.insert("online_subtitles".into(), self.online_subtitles.into());
         object.insert("online_language".into(), self.online_language.clone().into());
+        object.insert("subdl_key".into(), self.subdl_key.clone().into());
         match &self.window {
             Some(window) => object.insert("window".into(), serde_json::to_value(window).unwrap_or(Value::Null)),
             None => object.remove("window"),

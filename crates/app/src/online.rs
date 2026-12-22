@@ -13,11 +13,11 @@ use serde_json::Value;
 
 use crate::media::is_subtitle_file;
 
-/// The app's SubDL key. Put there at build time (GitHub secret `SUBDL_API_KEY`); a build without it
-/// simply has no "Find subtitles online" menu entry.
-pub fn api_key() -> Option<&'static str> {
-    // An empty value (secret not set in GitHub) counts as no key.
-    option_env!("SUBDL_API_KEY").map(str::trim).filter(|key| !key.is_empty())
+/// A pasted SubDL key, cleaned up. `None` if it cannot be a key. Keys are never built into the program:
+/// each user pastes one, and it is kept in their settings file.
+pub fn clean_key(text: &str) -> Option<String> {
+    let key = text.trim();
+    ((1..=128).contains(&key.len()) && key.chars().all(|c| c.is_ascii_graphic())).then(|| key.to_owned())
 }
 
 const SEARCH_URL: &str = "https://api.subdl.com/api/v2/files/search";
@@ -247,7 +247,7 @@ fn hit_from_json(entry: &Value) -> Option<Hit> {
 /// Turns the link of a search result into a download address, only ever on SubDL's download host:
 /// a reply must not be able to send the app to some other site.
 pub fn download_url(link: &str) -> Option<String> {
-    // SubDL appends `?api_key=...` (the app's own key) to the links in its replies. Everything from the
+    // SubDL appends `?api_key=...` (the user's key) to the links in its replies. Everything from the
     // `?` on is dropped at once: the key must never be kept, shown or sent again, and the download
     // works without it (anonymous downloads have their own limit per internet address).
     let link = link.split(['?', '#']).next().unwrap_or("");
@@ -460,6 +460,14 @@ mod tests {
             let _ = writer.finish();
         }
         out.into_inner()
+    }
+
+    #[test]
+    fn pasted_keys_are_trimmed_and_checked() {
+        assert_eq!(super::clean_key("  subdl_Ab-12 \n").as_deref(), Some("subdl_Ab-12"));
+        assert_eq!(super::clean_key("   "), None);
+        assert_eq!(super::clean_key("two words"), None);
+        assert_eq!(super::clean_key(&"x".repeat(129)), None);
     }
 
     #[test]

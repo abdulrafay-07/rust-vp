@@ -1,6 +1,6 @@
 [package]
 name = "rust-vp"
-version = "0.0.1"
+version = "0.1.0"
 description = "A fast VLC-style video player for Windows (egui + libmpv)"
 publish = false
 edition.workspace = true
@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 # glow (OpenGL) renderer is REQUIRED: Claude A's mpv render context needs the GL context.
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11", "wayland"] }
 rfd = "0.18.0"
 rust-vp-player = { path = "../player" }
 serde = { version = "1.0.230", features = ["derive"] }
