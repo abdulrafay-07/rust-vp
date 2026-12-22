@@ -17,6 +17,51 @@ Plays nearly everything, remembers where you stopped, and keeps out of your way.
 
 ---
 
+<div align="center">
+
+<img src="assets/screenshots/tour.gif" alt="Animated tour of rust-vp: subtitles, playback speed, playlist" width="860">
+
+</div>
+
+**Click to look closer:**
+
+<details>
+<summary><b>▶️ The player</b></summary>
+<br>
+
+![rust-vp playing a video with subtitles and the playlist open](assets/screenshots/player.png)
+</details>
+
+<details>
+<summary><b>💬 Subtitle menu</b></summary>
+<br>
+
+![The Subtitles menu with tracks, delay and size controls](assets/screenshots/subtitles.png)
+</details>
+
+<details>
+<summary><b>⏩ Playback speed</b></summary>
+<br>
+
+![The speed menu, from 0.25x to 4x](assets/screenshots/speed.png)
+</details>
+
+<details>
+<summary><b>📃 Playlist</b></summary>
+<br>
+
+![Three videos in the playlist, the second one playing](assets/screenshots/playlist.png)
+</details>
+
+<details>
+<summary><b>🌙 Just the video</b></summary>
+<br>
+
+![The player with the playlist hidden](assets/screenshots/clean-view.png)
+</details>
+
+---
+
 ## Why rust-vp
 
 - **Native and focused.** A small native program: no browser engine inside, one window, a simple set of controls.
