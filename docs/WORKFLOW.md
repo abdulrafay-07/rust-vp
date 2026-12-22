@@ -14,13 +14,13 @@
 
 | Role | Identity | GitHub account | Owns |
 |---|---|---|---|
-| **Claude A** | engine and video | `shahmeerahmed2006-cloud` | `crates/player/**` |
+| **Claude A** | engine and video | `shahmeerA1` | `crates/player/**` |
 | **Claude B** | app, UI, CI, packaging | `frenzyali` | `crates/app/**`, `assets/**`, `installer/**`, `.github/**`, `README.md` |
-| **Human A** (shahmeerahmed2006-cloud) | tester, decider | same | — |
+| **Human A** (shahmeerA1) | tester, decider | same | — |
 | **Human B** (frenzyali) | tester, decider, repo admin | same | repo settings |
 
 **How a Claude knows which one it is:** run `gh api user --jq .login`. If the result is
-`shahmeerahmed2006-cloud`, it is Claude A. If it is `frenzyali`, it is Claude B. Anything else:
+`shahmeerA1`, it is Claude A. If it is `frenzyali`, it is Claude B. Anything else:
 ask the human. `CLAUDE.md` makes every session do this first.
 
 ## 3. Repo layout: a Cargo workspace, so ownership follows folders

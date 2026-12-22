@@ -106,7 +106,7 @@ Read `CONTEXT.md` (what we build and the interface between the player engine and
 When signing is in place, this section will say so, and the policy will be:
 
 - **Only builds made automatically from this repository** (GitHub Actions, from the public source) are signed; nothing built on anyone's own PC.
-- **Who may approve a signing request:** the project owners, [@frenzyali](https://github.com/frenzyali) and [@shahmeerahmed2006-cloud](https://github.com/shahmeerahmed2006-cloud), who must use two-factor login on their GitHub accounts.
+- **Who may approve a signing request:** the project owners, [@frenzyali](https://github.com/frenzyali) and [@shahmeerA1](https://github.com/shahmeerA1), who must use two-factor login on their GitHub accounts.
 - **What is signed:** `rust-vp.exe` and the installer, never a build from an unmerged pull request.
 - **Privacy:** see [Privacy](#-privacy). Signing does not change what the program does.
 

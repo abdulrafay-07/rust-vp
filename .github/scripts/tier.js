@@ -1,6 +1,6 @@
 // Pure decision logic for the ownership guard, PR tiers and merge gate (docs/WORKFLOW.md §5).
 // No GitHub calls here, so it can be unit-tested (`node --test .github/scripts`).
-const A = 'shahmeerahmed2006-cloud'; // Claude A's account
+const A = 'shahmeerA1'; // Claude A's account
 const B = 'frenzyali';               // Claude B's account
 
 const A_OWN = [/^crates\/player\//, /^docs\/status\/claude-a\.md$/];
