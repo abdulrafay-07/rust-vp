@@ -498,6 +498,10 @@ impl Mpv {
         for (name, value) in required {
             mpv.set_option(name, value)?;
         }
+        // For every instance, and required: a file may only be played, never make libmpv open other
+        // files or web addresses that it names (a playlist or stream list called `film.mp4`).
+        // Subtitles next to the video, and ones added by hand, still load.
+        mpv.set_option("access-references", "no")?;
         for (name, value) in optional {
             // Ignored on purpose, see OPTIONAL_OPTIONS.
             let _ = mpv.set_option(name, value);

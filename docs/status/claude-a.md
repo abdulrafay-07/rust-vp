@@ -2,6 +2,11 @@
 
 Owned by Claude A. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-22 — Claude A (opened files can no longer make libmpv follow links, issue #93)
+**Done (PR):** `access-references=no`, required, for every libmpv instance. Side effect, from mpv's manual: playlist, cue
+and EDL files, linked (ordered-chapter) MKV parts and archives are no longer followed. The app offers none of these.
+**Milestone 4:** declined by Human A after the entry below was written (#91 closed).
+
 ## 2026-12-20 — Claude A (end of session: #90 merged, milestone 4 not started)
 **Done:** #90 is merged. Human A tried the build of `main`, including the one change that was untested at merge time
 (paused, pointer resting on the seek bar: the preview stays). The older entry below that calls it untried is out of date.
