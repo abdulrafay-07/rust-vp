@@ -4,9 +4,11 @@
 //!
 //! How: the first copy listens on a local port (127.0.0.1 only) and writes the port and a secret into
 //! `instance.json` next to the settings. A later copy reads that file, connects, sends the secret and the
-//! file names, and exits. A file that names a dead copy (nobody answers) is simply replaced. Only the
-//! standard library is used; nothing leaves this PC.
+//! file names, and exits. A file that names a dead copy (nobody answers) is simply replaced. Copies started
+//! in the same moment are sorted out by a lock on `instance.lock`, which the system frees when its holder
+//! ends. Only the standard library is used; nothing leaves this PC.
 
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -16,6 +18,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 const FILE_NAME: &str = "instance.json";
+const LOCK_NAME: &str = "instance.lock";
 const HELLO: &str = "RUSTVP1";
 const MAX_PATHS: usize = 2000;
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
@@ -25,8 +28,9 @@ const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const REQUEST_DEADLINE: Duration = Duration::from_secs(3);
 /// How many hand-overs are handled at the same moment; more are turned away.
 const MAX_AT_ONCE: usize = 8;
-/// How long a new copy waits, after claiming the place, to see whether a copy started at the same moment won.
-const SETTLE: Duration = Duration::from_millis(120);
+/// How long a copy that finds the lock taken keeps trying to reach its holder, which may still be starting.
+const WAIT_FOR_HOLDER: Duration = Duration::from_secs(3);
+const RETRY_EVERY: Duration = Duration::from_millis(10);
 
 /// What this copy of the program is.
 pub enum Role {
@@ -41,6 +45,7 @@ pub struct Primary {
     listener: Option<TcpListener>,
     info: Option<PathBuf>,
     token: String,
+    lock: Option<File>,
 }
 
 /// The listening side, kept by the app. Dropping it gives the place back.
@@ -48,6 +53,8 @@ pub struct Listening {
     pub files: Receiver<Vec<PathBuf>>,
     info: Option<PathBuf>,
     token: String,
+    /// Held for as long as this copy is the one window.
+    _lock: Option<File>,
 }
 
 impl Primary {
@@ -77,7 +84,7 @@ impl Primary {
                 }
             });
         }
-        Listening { files, info: self.info.take(), token: std::mem::take(&mut self.token) }
+        Listening { files, info: self.info.take(), token: std::mem::take(&mut self.token), _lock: self.lock.take() }
     }
 }
 
@@ -95,7 +102,7 @@ impl Drop for Listening {
 /// Decides whether this is the first copy, or hands `files` to the one that is running. `dir` is the folder of
 /// the settings (`None`: no place to keep the file, so there is no single-window logic and this copy runs).
 pub fn claim(files: &[PathBuf], dir: Option<&Path>) -> Role {
-    let primary_without = || Role::Primary(Primary { listener: None, info: None, token: String::new() });
+    let primary_without = || Role::Primary(Primary { listener: None, info: None, token: String::new(), lock: None });
     let Some(dir) = dir else { return primary_without() };
     let info = dir.join(FILE_NAME);
 
@@ -103,18 +110,48 @@ pub fn claim(files: &[PathBuf], dir: Option<&Path>) -> Role {
         return Role::Forwarded;
     }
     // Nobody (alive) there: take the place.
+    if std::fs::create_dir_all(dir).is_err() {
+        return primary_without();
+    }
+    let lock = match lock_or_forward(&dir.join(LOCK_NAME), &info, files) {
+        Claim::Forwarded => return Role::Forwarded,
+        Claim::Ours(lock) => lock,
+    };
     let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) else { return primary_without() };
     let Ok(address) = listener.local_addr() else { return primary_without() };
     let token = random_token();
-    if std::fs::create_dir_all(dir).is_err() || write_info(&info, address.port(), &token).is_err() {
+    if write_info(&info, address.port(), &token).is_err() {
         return primary_without();
     }
-    // Two copies started in the same moment both get here: the one written last wins, the other hands over.
-    std::thread::sleep(SETTLE);
-    if read_info(&info).is_some_and(|(_, written)| written != token) && forward_to_running(&info, files) {
-        return Role::Forwarded;
+    Role::Primary(Primary { listener: Some(listener), info: Some(info), token, lock })
+}
+
+enum Claim {
+    /// The place is this copy's. `None`: without the lock (not supported here, or its holder does not answer).
+    Ours(Option<File>),
+    Forwarded,
+}
+
+/// Takes the lock. If another copy holds it, hands the files to that copy as soon as it can be reached.
+fn lock_or_forward(path: &Path, info: &Path, files: &[PathBuf]) -> Claim {
+    let Ok(file) = OpenOptions::new().write(true).create(true).truncate(false).open(path) else {
+        return Claim::Ours(None);
+    };
+    let until = Instant::now() + WAIT_FOR_HOLDER;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Claim::Ours(Some(file)),
+            Err(TryLockError::Error(_)) => return Claim::Ours(None),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        if forward_to_running(info, files) {
+            return Claim::Forwarded;
+        }
+        if Instant::now() >= until {
+            return Claim::Ours(None); // the holder is stuck: better a second window than none
+        }
+        std::thread::sleep(RETRY_EVERY);
     }
-    Role::Primary(Primary { listener: Some(listener), info: Some(info), token })
 }
 
 /// Tries to hand the files to the copy named in `info`. True if it answered "ok".
@@ -265,6 +302,33 @@ mod tests {
 
         drop(listening);
         assert!(!dir.join(FILE_NAME).exists(), "the place is given back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_started_in_the_same_moment_end_up_as_one() {
+        let dir = temp("together");
+        let gate = Arc::new(std::sync::Barrier::new(4));
+        let (sender, roles) = mpsc::channel();
+        for _ in 0..4 {
+            let (dir, gate, sender) = (dir.clone(), Arc::clone(&gate), sender.clone());
+            std::thread::spawn(move || {
+                gate.wait();
+                let _ = sender.send(claim(&[], Some(&dir)));
+            });
+        }
+        drop(sender);
+        let mut listening = Vec::new();
+        let mut forwarded = 0;
+        // The first answer is the primary's; it has to listen before the others can be served.
+        for role in roles {
+            match role {
+                Role::Primary(primary) => listening.push(primary.listen(|| {})),
+                Role::Forwarded => forwarded += 1,
+            }
+        }
+        assert_eq!((listening.len(), forwarded), (1, 3));
+        drop(listening);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
