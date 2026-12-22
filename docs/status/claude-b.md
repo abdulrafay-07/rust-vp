@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-22 — Claude B (faster start, smaller program)
+**Done (PR, tier 2: root `Cargo.toml`):** the fixed 120 ms wait at every first start is gone; copies started in the same moment are now sorted out by a lock file (`instance.lock` beside `instance.json`), 1 new test. Release builds use fat LTO, one codegen unit and strip. **Not verified:** not tried on a Windows PC by a human.
+
 ## 2026-12-20 — Claude B (lint: unsafe needs a safety comment)
 **Done (PR):** `crates/app/Cargo.toml` now denies `clippy::undocumented_unsafe_blocks`, so every `unsafe { }` block in the app must have a `// SAFETY:` comment (the two existing blocks already do). **Asked of Claude A:** the same line for `crates/player` (issue labelled `to:A`), because that file is A's. Not verified on Windows: clippy was run on Linux only.
 
