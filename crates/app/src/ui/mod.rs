@@ -71,6 +71,8 @@ type SubtitleLookup = (Receiver<Option<PathBuf>>, String);
 /// The "Find subtitles online" window and what it is waiting for.
 enum Online {
     Closed,
+    /// Asking for the SubDL key.
+    Key,
     /// Asked once: waiting for the user to agree to send the file name to SubDL.
     Consent,
     Searching(Receiver<Result<Vec<Hit>, String>>, PathBuf),
@@ -120,6 +122,8 @@ pub struct App {
     /// The seek-bar preview picture as an egui texture, and the moment it shows.
     preview_texture: Option<(f64, egui::TextureHandle)>,
     online: Online,
+    /// What is typed into the SubDL key box.
+    key_input: String,
     /// Files that later copies of the program hand over (see `instance.rs`).
     instance: Option<crate::instance::Listening>,
     started: Instant,
@@ -200,6 +204,7 @@ impl App {
             subtitle_lookup: None,
             preview_texture: None,
             online: Online::Closed,
+            key_input: String::new(),
             instance: Some(primary.listen({
                 let ctx = cc.egui_ctx.clone();
                 move || ctx.request_repaint()
@@ -358,13 +363,16 @@ impl App {
 
     /// Looks for subtitles for `video` on a worker thread (only ever after the user asked).
     fn start_online_search(&mut self, ctx: &egui::Context, video: PathBuf) {
-        let Some(key) = online::api_key() else { return };
+        let key = self.settings.subdl_key.clone();
+        if key.is_empty() {
+            return;
+        }
         let name = video.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let language = self.settings.online_language.clone();
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(online::search(key, &name, &language));
+            let _ = tx.send(online::search(&key, &name, &language));
             ctx.request_repaint();
         });
         self.online = Online::Searching(rx, video);
@@ -376,12 +384,13 @@ impl App {
         let Some(hit) = hits.get(index) else { return };
         let (url, video) = (hit.url.clone(), video.clone());
         let language = self.settings.online_language.clone();
+        let key = self.settings.subdl_key.clone();
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             // For a series episode: the season and episode, to take the right file out of a season pack.
             let want = video.file_name().and_then(|n| online::guess_title(&n.to_string_lossy())).and_then(|g| g.episode);
-            let result = online::download(&url, want, online::api_key()).and_then(|(extension, data)| {
+            let result = online::download(&url, want, Some(&key)).and_then(|(extension, data)| {
                 let path = online::output_path(&video, &language, &extension);
                 std::fs::write(&path, data)
                     .map(|()| path)
@@ -426,7 +435,7 @@ impl App {
     }
 
     /// The "Find subtitles online" window.
-    fn online_window(&self, ctx: &egui::Context) -> Vec<Action> {
+    fn online_window(&mut self, ctx: &egui::Context) -> Vec<Action> {
         let mut actions = Vec::new();
         if matches!(self.online, Online::Closed) {
             return actions;
@@ -437,6 +446,20 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| match &self.online {
                 Online::Closed => {}
+                Online::Key => {
+                    ui.label("Online subtitle search needs a free SubDL key. Make one in your account on subdl.com,");
+                    ui.label("then paste it here. It is kept in your settings file on this PC.");
+                    let field = egui::TextEdit::singleline(&mut self.key_input).password(true).hint_text("SubDL key");
+                    let entered = ui.add(field).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    ui.horizontal(|ui| {
+                        if ui.button("Save").clicked() || entered {
+                            actions.push(Action::OnlineKeySave);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            actions.push(Action::OnlineClose);
+                        }
+                    });
+                }
                 Online::Consent => {
                     ui.label("To find subtitles, rust-vp sends the name of the video file (not the video)");
                     ui.label("and the language you pick to SubDL (subdl.com), which also sees your internet address.");
@@ -629,13 +652,31 @@ impl App {
             }
             Action::SubtitleDialog => return self.start_dialog(ctx, DialogKind::Subtitle),
             Action::OnlineFind => {
-                // Only with a key in the build, and only for the video that is playing.
-                if let (Some(_), Some(video)) = (online::api_key(), self.loaded_file.as_deref().map(PathBuf::from)) {
-                    if self.settings.online_subtitles {
+                // Only for the video that is playing.
+                if let Some(video) = self.loaded_file.as_deref().map(PathBuf::from) {
+                    if self.settings.subdl_key.is_empty() {
+                        self.online = Online::Key;
+                    } else if self.settings.online_subtitles {
                         self.start_online_search(ctx, video);
                     } else {
                         self.online = Online::Consent;
                     }
+                }
+                return;
+            }
+            Action::OnlineKey => {
+                self.key_input.clear();
+                self.online = Online::Key;
+                return;
+            }
+            Action::OnlineKeySave => {
+                if let Some(key) = online::clean_key(&self.key_input) {
+                    self.settings.subdl_key = key;
+                    self.key_input.clear();
+                    self.persist();
+                    self.online = Online::Closed;
+                    // Carry on to the search, if a video is playing.
+                    self.apply(ctx, Action::OnlineFind);
                 }
                 return;
             }
@@ -869,6 +910,8 @@ impl App {
             | Action::OnlineLanguage(_)
             | Action::OnlineUse(_)
             | Action::OnlineClose
+            | Action::OnlineKey
+            | Action::OnlineKeySave
             | Action::OpenFiles(_)
             | Action::AddFiles(_)
             | Action::PlayIndex { .. }

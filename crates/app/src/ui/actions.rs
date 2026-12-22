@@ -22,6 +22,10 @@ pub enum Action {
     SubtitleDialog,
     /// "Find subtitles online..." in the Subtitles menu.
     OnlineFind,
+    /// Show the box for pasting the SubDL key.
+    OnlineKey,
+    /// Keep what was pasted into that box.
+    OnlineKeySave,
     /// The user agreed to the privacy note.
     OnlineAgree,
     /// Search again in another language (a SubDL code).

@@ -73,7 +73,7 @@ Volume, mute, shuffle, repeat, window size and place, the last 10 files you open
 - The **Audio** and **Subtitles** menus switch tracks.
 - A subtitle file with the same name as the video (`movie.srt`) is loaded automatically, also for the videos of a dropped folder. You can also drop a subtitle file on the window.
 - Subtitles too early or too late? The Subtitles menu has **−5 s … +5 s** buttons and a size control; `G` / `H` nudge by a tenth of a second.
-- **Find subtitles online…** (only in builds made with a SubDL key; the public installer has none) searches [SubDL](https://subdl.com), saves the one you choose next to the video (for example `movie.EN.srt`) and loads it. An existing file is never overwritten. It is **off until you agree** to a short note the first time.
+- **Find subtitles online…** (in the Subtitles menu) searches [SubDL](https://subdl.com), saves the one you choose next to the video (for example `movie.EN.srt`) and loads it. An existing file is never overwritten. It needs your own SubDL key (from your account on subdl.com), which you paste in once; it is kept in your settings file. The search is **off until you agree** to a short note the first time.
 
 ## 🔒 Privacy
 
@@ -91,7 +91,7 @@ cargo build --release -p rust-vp      # builds target/release/rust-vp.exe
 cargo test --workspace                # runs the tests
 ```
 
-Put `libmpv-2.dll` (the pinned build, checked by SHA-256, is published in this repository's `libmpv-mirror-…` release) next to `rust-vp.exe`. It is loaded at run time, so a missing file shows a message instead of a crash. `SUBDL_API_KEY` is an optional build-time setting for the online subtitle search; without it the menu entry is simply hidden.
+Put `libmpv-2.dll` (the pinned build, checked by SHA-256, is published in this repository's `libmpv-mirror-…` release) next to `rust-vp.exe`. It is loaded at run time, so a missing file shows a message instead of a crash.
 
 <details>
 <summary><b>📚 For contributors</b></summary>
