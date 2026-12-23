@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-23 — Claude B (new version message, issue 108)
+**Done (PR):** menu *Updates* with "Tell me when a new version is out" (off by default) and "Check now"; a bar with the number and a button to the release page; at most one automatic check a day, silent on failure. No new dependency. 3 tests. **Not verified:** not tried on Windows.
+
 ## 2026-12-23 — Claude B (next episode, sleep timer)
 **Done (PR):** issues 103 and 106. "Next in folder" is on by default and needs matching names up to the first number; the sleep timer pauses and stays in fullscreen. A playlist still does not move on while the window is minimised (`ui` is not run then; not changed here). **Not verified:** not tried on Windows.
 
