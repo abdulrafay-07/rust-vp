@@ -1,6 +1,6 @@
-//! Settings that survive a restart: volume, mute, shuffle/repeat, recent files and where each
-//! file was left off (resume). Stored as JSON in `%APPDATA%\rust-vp\settings.json` (on other
-//! systems `$XDG_CONFIG_HOME` or `~/.config`).
+//! Settings that survive a restart: volume, mute, playback speed, subtitle size, shuffle/repeat,
+//! recent files and where each file was left off (resume, with its subtitle shift). Stored as
+//! JSON in `%APPDATA%\rust-vp\settings.json` (on other systems `$XDG_CONFIG_HOME` or `~/.config`).
 //!
 //! Reading never fails the app: a missing or damaged file just gives the defaults. Writing runs
 //! on its own thread ([`Saver`]), so the window never waits for the disk.
@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
+use rust_vp_player::{SPEED_MAX, SPEED_MIN, SUBTITLE_DELAY_MAX, SUBTITLE_DELAY_MIN, SUBTITLE_SCALE_MAX, SUBTITLE_SCALE_MIN};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -35,13 +36,28 @@ fn same_path_with(a: &str, b: &str, ignore_case: bool) -> bool {
 }
 
 /// The keys this version knows. Anything else in the file (written by a newer version) is kept.
-const KNOWN_KEYS: &[&str] = &["volume", "muted", "shuffle", "repeat", "recent", "resume", "window", "online_subtitles", "online_language", "subdl_key"];
+const KNOWN_KEYS: &[&str] =
+    &["volume", "muted", "speed", "subtitle_scale", "shuffle", "repeat", "recent", "resume", "window", "online_subtitles", "online_language", "subdl_key"];
 
 /// Where one file was left off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResumeEntry {
     pub path: String,
     pub seconds: f64,
+    /// How far the subtitles were shifted for this file, in seconds. Not written when it is 0,
+    /// so a file whose subtitles were never moved looks the same as before.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub subtitle_delay: f64,
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
+
+/// A number from the settings file, brought into the range the player takes (`normal` if it is
+/// not a number at all).
+fn in_range(value: f64, min: f64, max: f64, normal: f64) -> f64 {
+    if value.is_finite() { value.clamp(min, max) } else { normal }
 }
 
 /// Where the window was (in points; `scale` is the pixels-per-point at that time).
@@ -78,6 +94,10 @@ impl WindowState {
 pub struct Settings {
     pub volume: f64,
     pub muted: bool,
+    /// Playback speed (1.0 = normal).
+    pub speed: f64,
+    /// Subtitle text size factor (1.0 = normal).
+    pub subtitle_scale: f64,
     pub shuffle: bool,
     pub repeat: Repeat,
     /// Most recent first.
@@ -101,6 +121,8 @@ impl Default for Settings {
         Self {
             volume: 100.0,
             muted: false,
+            speed: 1.0,
+            subtitle_scale: 1.0,
             shuffle: false,
             repeat: Repeat::Off,
             recent: Vec::new(),
@@ -123,6 +145,8 @@ impl Settings {
         let mut settings = Self {
             volume: object.get("volume").and_then(Value::as_f64).unwrap_or(defaults.volume),
             muted: object.get("muted").and_then(Value::as_bool).unwrap_or(defaults.muted),
+            speed: object.get("speed").and_then(Value::as_f64).unwrap_or(defaults.speed),
+            subtitle_scale: object.get("subtitle_scale").and_then(Value::as_f64).unwrap_or(defaults.subtitle_scale),
             shuffle: object.get("shuffle").and_then(Value::as_bool).unwrap_or(defaults.shuffle),
             repeat: object
                 .get("repeat")
@@ -159,6 +183,8 @@ impl Settings {
         let mut object = self.extra.clone();
         object.insert("volume".into(), self.volume.into());
         object.insert("muted".into(), self.muted.into());
+        object.insert("speed".into(), self.speed.into());
+        object.insert("subtitle_scale".into(), self.subtitle_scale.into());
         object.insert("shuffle".into(), self.shuffle.into());
         object.insert("repeat".into(), serde_json::to_value(self.repeat).unwrap_or(Value::Null));
         object.insert("recent".into(), self.recent.iter().cloned().map(Value::from).collect());
@@ -193,9 +219,9 @@ impl Settings {
         self.resume.clear();
     }
 
-    /// Where `path` was left off, if it was.
-    pub fn resume_for(&self, path: &str) -> Option<f64> {
-        self.resume.iter().find(|e| same_path(&e.path, path)).map(|e| e.seconds)
+    /// Where `path` was left off (and how its subtitles were shifted), if it was.
+    pub fn resume_for(&self, path: &str) -> Option<&ResumeEntry> {
+        self.resume.iter().find(|e| same_path(&e.path, path))
     }
 
     /// Notes the current position of `path`. Near the start or the end it forgets the file
@@ -208,14 +234,28 @@ impl Settings {
         if position < margin || position > duration - margin {
             return self.forget_position(path);
         }
+        // A file that is already known keeps its subtitle shift when its place moves.
+        let mut subtitle_delay = 0.0;
         if let Some(index) = self.resume.iter().position(|e| same_path(&e.path, path)) {
             if (self.resume[index].seconds - position).abs() < 1.0 {
                 return false;
             }
-            self.resume.remove(index);
+            subtitle_delay = self.resume.remove(index).subtitle_delay;
         }
-        self.resume.insert(0, ResumeEntry { path: path.to_owned(), seconds: position });
+        self.resume.insert(0, ResumeEntry { path: path.to_owned(), seconds: position, subtitle_delay });
         self.resume.truncate(MAX_RESUME);
+        true
+    }
+
+    /// Notes how far the subtitles of `path` are shifted. The shift is kept together with the
+    /// place the file was left off, so only for a file that has one (it goes when that goes).
+    /// Returns whether anything changed.
+    pub fn record_subtitle_delay(&mut self, path: &str, delay: f64) -> bool {
+        let Some(entry) = self.resume.iter_mut().find(|e| same_path(&e.path, path)) else { return false };
+        if !delay.is_finite() || (entry.subtitle_delay - delay).abs() < 0.001 {
+            return false;
+        }
+        entry.subtitle_delay = delay;
         true
     }
 
@@ -228,10 +268,15 @@ impl Settings {
 
     /// Repairs values a hand-edited or damaged file could contain.
     fn sanitize(&mut self) {
-        self.volume = if self.volume.is_finite() { self.volume.clamp(0.0, 150.0) } else { 100.0 };
+        self.volume = in_range(self.volume, 0.0, 150.0, 100.0);
+        self.speed = in_range(self.speed, SPEED_MIN, SPEED_MAX, 1.0);
+        self.subtitle_scale = in_range(self.subtitle_scale, SUBTITLE_SCALE_MIN, SUBTITLE_SCALE_MAX, 1.0);
         self.recent.truncate(MAX_RECENT);
         self.resume.retain(|e| e.seconds.is_finite() && e.seconds >= 0.0);
         self.resume.truncate(MAX_RESUME);
+        for entry in &mut self.resume {
+            entry.subtitle_delay = in_range(entry.subtitle_delay, SUBTITLE_DELAY_MIN, SUBTITLE_DELAY_MAX, 0.0);
+        }
     }
 }
 
@@ -404,7 +449,7 @@ mod tests {
     fn a_position_in_the_middle_is_remembered() {
         let mut s = Settings::default();
         assert!(s.record_position("a.mkv", 120.0, 3600.0));
-        assert_eq!(s.resume_for("a.mkv"), Some(120.0));
+        assert_eq!(s.resume_for("a.mkv").map(|e| e.seconds), Some(120.0));
         assert!(!s.record_position("a.mkv", 120.4, 3600.0), "less than a second apart is no change");
         assert!(s.record_position("a.mkv", 300.0, 3600.0));
         assert_eq!(s.resume.len(), 1);
@@ -422,6 +467,52 @@ mod tests {
     }
 
     #[test]
+    fn a_subtitle_shift_is_kept_with_the_place_the_file_was_left_off() {
+        let mut s = Settings::default();
+        assert!(!s.record_subtitle_delay("a.mkv", 1.2), "nothing is kept for this file yet");
+        s.record_position("a.mkv", 120.0, 3600.0);
+        assert!(s.record_subtitle_delay("a.mkv", 1.2));
+        assert!(!s.record_subtitle_delay("a.mkv", 1.2), "the same shift is no change");
+        assert!(!s.record_subtitle_delay("a.mkv", f64::NAN), "nonsense changes nothing");
+        assert!(s.record_position("a.mkv", 300.0, 3600.0));
+        let kept = ResumeEntry { path: "a.mkv".into(), seconds: 300.0, subtitle_delay: 1.2 };
+        assert_eq!(s.resume_for("a.mkv"), Some(&kept), "the shift moves along with the place");
+        assert!(s.record_subtitle_delay("a.mkv", 0.0), "the shift was taken back");
+        assert_eq!(s.resume_for("a.mkv").map(|e| e.subtitle_delay), Some(0.0));
+    }
+
+    #[test]
+    fn a_finished_file_starts_again_without_its_subtitle_shift() {
+        let mut s = Settings::default();
+        s.record_position("a.mkv", 600.0, 3600.0);
+        s.record_subtitle_delay("a.mkv", -0.5);
+        s.record_position("a.mkv", 3595.0, 3600.0);
+        s.record_position("a.mkv", 600.0, 3600.0);
+        assert_eq!(s.resume_for("a.mkv").map(|e| e.subtitle_delay), Some(0.0));
+    }
+
+    #[test]
+    fn a_shift_of_zero_is_not_written_and_entries_without_one_still_load() {
+        let mut s = Settings::default();
+        s.record_position("a.mkv", 120.0, 3600.0);
+        assert_eq!(s.to_json()["resume"][0], serde_json::json!({"path": "a.mkv", "seconds": 120.0}));
+        s.record_subtitle_delay("a.mkv", -0.7);
+        assert_eq!(s.to_json()["resume"][0]["subtitle_delay"], Value::from(-0.7));
+        let old = Settings::from_json(&serde_json::json!({"resume": [{"path": "b.mkv", "seconds": 30.0}]})).expect("an object");
+        assert_eq!(old.resume_for("b.mkv").map(|e| e.subtitle_delay), Some(0.0));
+    }
+
+    #[test]
+    fn a_silly_speed_subtitle_size_or_shift_is_brought_back_into_range() {
+        let json = serde_json::json!({"speed": 99, "subtitle_scale": -1, "resume": [{"path": "a", "seconds": 5.0, "subtitle_delay": 9000}]});
+        let s = Settings::from_json(&json).expect("an object");
+        assert_eq!((s.speed, s.subtitle_scale), (SPEED_MAX, SUBTITLE_SCALE_MIN));
+        assert_eq!(s.resume_for("a").map(|e| e.subtitle_delay), Some(SUBTITLE_DELAY_MAX));
+        let s = Settings::from_json(&serde_json::json!({"speed": "fast", "subtitle_scale": null})).expect("an object");
+        assert_eq!((s.speed, s.subtitle_scale), (1.0, 1.0), "not a number at all: normal");
+    }
+
+    #[test]
     fn paths_compare_with_or_without_capitalisation() {
         assert!(same_path_with("C:\\Videos\\A.mkv", "c:\\videos\\a.MKV", true));
         assert!(!same_path_with("C:\\Videos\\A.mkv", "c:\\videos\\a.mkv", false));
@@ -434,7 +525,7 @@ mod tests {
         // 40 s clip: 5 % is 2 s, so 20 s in is worth remembering (a fixed 10 s rule would not
         // matter here, but a 15 s clip would never have been resumable).
         assert!(s.record_position("clip.mp4", 8.0, 15.0));
-        assert_eq!(s.resume_for("clip.mp4"), Some(8.0));
+        assert_eq!(s.resume_for("clip.mp4").map(|e| e.seconds), Some(8.0));
         assert!(s.record_position("clip.mp4", 0.5, 15.0), "the first second is forgotten");
     }
 
@@ -460,9 +551,10 @@ mod tests {
     fn settings_survive_a_save_and_load() {
         let dir = temp_dir("roundtrip");
         let file = dir.join("settings.json");
-        let mut s = Settings { volume: 80.0, muted: true, shuffle: true, repeat: Repeat::All, ..Settings::default() };
+        let mut s = Settings { volume: 80.0, muted: true, speed: 1.5, subtitle_scale: 1.3, shuffle: true, repeat: Repeat::All, ..Settings::default() };
         s.add_recent("C:\\Videos\\a b.mkv");
         s.record_position("C:\\Videos\\a b.mkv", 99.5, 1000.0);
+        s.record_subtitle_delay("C:\\Videos\\a b.mkv", -0.7);
         save(&file, &s).expect("save works");
         let loaded = load(&file);
         assert_eq!(loaded.settings, s);
@@ -534,7 +626,7 @@ mod tests {
         assert_eq!(s.repeat, Repeat::Off);
         assert!(s.muted, "the good field is kept");
         assert_eq!(s.recent, vec!["a.mkv".to_owned(), "b.mkv".to_owned()]);
-        assert_eq!(s.resume, vec![ResumeEntry { path: "b.mkv".into(), seconds: 30.0 }]);
+        assert_eq!(s.resume, vec![ResumeEntry { path: "b.mkv".into(), seconds: 30.0, subtitle_delay: 0.0 }]);
         assert!(loaded.saving_allowed && loaded.problem.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -542,13 +634,13 @@ mod tests {
     #[test]
     fn keys_from_a_newer_version_survive_a_save() {
         let dir = temp_dir("newer");
-        let file = write(&dir, br#"{"volume": 60.0, "theme": {"dark": true}, "speed": 1.5}"#);
+        let file = write(&dir, br#"{"volume": 60.0, "theme": {"dark": true}, "brightness": 1.5}"#);
         let loaded = load(&file);
         save(&file, &loaded.settings).expect("save works");
         let text = std::fs::read_to_string(&file).expect("read back");
         let json: Value = serde_json::from_str(&text).expect("valid json");
         assert_eq!(json["theme"]["dark"], Value::Bool(true));
-        assert_eq!(json["speed"], Value::from(1.5));
+        assert_eq!(json["brightness"], Value::from(1.5));
         assert_eq!(json["volume"], Value::from(60.0));
         let _ = std::fs::remove_dir_all(&dir);
     }
