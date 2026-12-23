@@ -20,7 +20,7 @@ use rust_vp_player::{Player, PlayerError, PlayerEvent, Track, VOLUME_MAX, VOLUME
 use crate::media;
 use crate::online::{self, Hit};
 use crate::playlist::Playlist;
-use crate::settings::{self, Saver, Settings};
+use crate::settings::{self, ResumeEntry, Saver, Settings};
 use crate::window;
 use actions::{Action, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, is_subtitle_file};
 
@@ -94,8 +94,9 @@ pub struct App {
     settings: Settings,
     /// Writes `settings` on its own thread (None when there is no place to store them).
     saver: Option<Saver>,
-    /// The file being opened and where it was left off; applied once THAT file has loaded.
-    pending_resume: Option<(String, f64)>,
+    /// The file being opened and what was kept for it (where it was left off, its subtitle
+    /// shift); applied once THAT file has loaded.
+    pending_resume: Option<(String, ResumeEntry)>,
     /// A resume seek was made: keep the saved position until playback has got past it, so a
     /// seek that was ignored cannot make the next 5 s tick delete it.
     resume_guard: Option<f64>,
@@ -219,6 +220,8 @@ impl App {
         if let Ok(player) = &mut app.player {
             player.set_volume(app.settings.volume);
             player.set_muted(app.settings.muted);
+            player.set_speed(app.settings.speed);
+            player.set_subtitle_scale(app.settings.subtitle_scale);
         }
         if !files.is_empty() {
             app.playlist.replace(files);
@@ -255,7 +258,10 @@ impl App {
             }
             self.resume_guard = None;
         }
-        if self.settings.record_position(&file, state.position, state.duration) {
+        let moved = self.settings.record_position(&file, state.position, state.duration);
+        // The subtitle shift is kept with the place, so the place is noted first.
+        let shifted = self.settings.record_subtitle_delay(&file, state.subtitle_delay);
+        if moved || shifted {
             self.persist();
         }
     }
@@ -269,7 +275,7 @@ impl App {
         self.remember_position(true);
         if self.player.is_ok() {
             let name = path.to_string_lossy().into_owned();
-            self.pending_resume = self.settings.resume_for(&name).map(|seconds| (name.clone(), seconds));
+            self.pending_resume = self.settings.resume_for(&name).map(|entry| (name.clone(), entry.clone()));
             self.resume_guard = None;
             if chosen {
                 self.settings.add_recent(&name);
@@ -995,9 +1001,14 @@ impl eframe::App for App {
                 // A picture of the previous file must never show for the new one.
                 self.preview_texture = None;
                 self.auto_subtitle = None;
-                // A subtitle shift fits one file, not the next one.
-                if player.state().subtitle_delay != 0.0 {
-                    player.set_subtitle_delay(0.0);
+                // What was kept for this file last time, if this is the file that was asked for.
+                let loaded = self.loaded_file.as_deref();
+                let resumed = self.pending_resume.take_if(|(name, _)| loaded == Some(name.as_str())).map(|(_, entry)| entry);
+                // A subtitle shift fits one file, not the next one: each file gets its own back
+                // (none, unless it was left off with one).
+                let delay = resumed.as_ref().map_or(0.0, |entry| entry.subtitle_delay);
+                if player.state().subtitle_delay != delay {
+                    player.set_subtitle_delay(delay);
                 }
                 // A subtitle given with the drop wins; otherwise look for one next to the video,
                 // named like it. The folder is read on a worker thread (it may be a slow drive).
@@ -1015,11 +1026,10 @@ impl eframe::App for App {
                     });
                     self.subtitle_lookup = Some((rx, file));
                 }
-                // Carry on where the file was left off last time, if this is that file.
-                let loaded = self.loaded_file.as_deref();
-                if let Some((_, seconds)) = self.pending_resume.take_if(|(name, _)| loaded == Some(name.as_str())) {
-                    player.seek_to(seconds);
-                    self.resume_guard = Some(seconds);
+                // Carry on where the file was left off last time.
+                if let Some(entry) = resumed {
+                    player.seek_to(entry.seconds);
+                    self.resume_guard = Some(entry.seconds);
                 }
             }
         }
@@ -1095,10 +1105,16 @@ impl eframe::App for App {
             if self.finished && !st.paused && st.duration > 0.0 && st.position < st.duration - 1.0 {
                 self.finished = false;
             }
-            // Volume and mute are remembered as soon as they change.
-            if (st.volume - self.settings.volume).abs() > 0.01 || st.muted != self.settings.muted {
+            // Volume, mute, speed and subtitle size are remembered as soon as they change.
+            if (st.volume - self.settings.volume).abs() > 0.01
+                || st.muted != self.settings.muted
+                || (st.speed - self.settings.speed).abs() > 0.001
+                || (st.subtitle_scale - self.settings.subtitle_scale).abs() > 0.001
+            {
                 self.settings.volume = st.volume;
                 self.settings.muted = st.muted;
+                self.settings.speed = st.speed;
+                self.settings.subtitle_scale = st.subtitle_scale;
                 self.persist();
             }
         }

@@ -108,7 +108,7 @@ Point at the seek bar to see a small picture of that moment.
 <details>
 <summary><b>💾 What it remembers, and where</b></summary>
 
-Volume, mute, shuffle, repeat, window size and place, the last 10 files you opened, and where you stopped in each file are stored in `%APPDATA%\rust-vp\settings.json`. **That file contains the full paths of those files.** *Recent → Clear history* forgets the recent files and the positions. If the settings file is damaged it is kept as `settings.json.bad` and the app starts with defaults; it is never overwritten.
+Volume, mute, playback speed, subtitle size, shuffle, repeat, window size and place, the last 10 files you opened, and where you stopped in each file (together with its subtitle timing, if you shifted it) are stored in `%APPDATA%\rust-vp\settings.json`. **That file contains the full paths of those files.** *Recent → Clear history* forgets the recent files and the positions. If the settings file is damaged it is kept as `settings.json.bad` and the app starts with defaults; it is never overwritten.
 </details>
 
 ## 💬 Subtitles
