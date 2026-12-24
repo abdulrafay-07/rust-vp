@@ -22,6 +22,7 @@ use eframe::egui;
 use rust_vp_player::{Player, PlayerError, PlayerEvent, Track, VOLUME_MAX, VOLUME_MIN};
 
 use crate::media;
+use crate::media_keys::{MediaKeys, NowPlaying};
 use crate::online::{self, Hit};
 use crate::playlist::Playlist;
 use crate::settings::{self, ResumeEntry, Saver, Settings};
@@ -133,6 +134,8 @@ pub struct App {
     updates: updates::Updates,
     /// What is typed into the SubDL key box.
     key_input: String,
+    /// The keyboard's media keys and the Windows media box (`None` where there is none).
+    media_keys: Option<MediaKeys>,
     /// Files that later copies of the program hand over (see `instance.rs`).
     instance: Option<crate::instance::Listening>,
     started: Instant,
@@ -227,6 +230,7 @@ impl App {
             online: Online::Closed,
             updates: updates::Updates::default(),
             key_input: String::new(),
+            media_keys: MediaKeys::new(cc, cc.egui_ctx.clone()),
             instance: Some(primary.listen({
                 let ctx = cc.egui_ctx.clone();
                 move || ctx.request_repaint()
@@ -601,6 +605,124 @@ impl App {
         }
         self.notice = None;
         Some(Action::Dropped { files, folders: Vec::new(), subtitle, shift })
+    }
+
+    /// Takes in what the player reports: errors, a loaded file, the end of a file.
+    fn poll_player(&mut self, ctx: &egui::Context) {
+        // Drain events first, so `state()` below is fresh.
+        let mut file_ended = false;
+        let mut file_loaded = false;
+        let mut settings_changed = false;
+        if let Ok(player) = &mut self.player {
+            for event in player.poll_events() {
+                match event {
+                    PlayerEvent::Error(text) if self.auto_subtitle.as_deref().is_some_and(|name| text.contains(name)) => {
+                        // The subtitle found beside the video could not be read: skip it quietly.
+                        self.auto_subtitle = None;
+                    }
+                    PlayerEvent::Error(text) => {
+                        self.notice = Some(text);
+                        // The file being opened could not be played: do not keep offering it, and
+                        // do not let a queued subtitle attach to whatever opens next.
+                        if let Some(name) = self.opening.take() {
+                            self.pending_subtitle = None;
+                            if self.settings.remove_recent(&name) {
+                                settings_changed = true;
+                            }
+                        }
+                    }
+                    PlayerEvent::FileLoaded => file_loaded = true,
+                    PlayerEvent::EndOfFile => file_ended = true,
+                    PlayerEvent::TracksChanged => {
+                        self.audio = player.audio_tracks();
+                        self.subtitles = player.subtitle_tracks();
+                    }
+                }
+            }
+            self.hardware = player.hardware_decoder();
+        }
+        if settings_changed {
+            self.persist();
+        }
+        if file_loaded {
+            self.notice = None;
+            self.opening = None;
+            self.audio_auto = true;
+            if let Ok(player) = &mut self.player {
+                self.loaded_file = player.state().file.map(|f| f.to_string_lossy().into_owned());
+                // A picture of the previous file must never show for the new one.
+                self.preview_texture = None;
+                self.auto_subtitle = None;
+                // What was kept for this file last time, if this is the file that was asked for.
+                let loaded = self.loaded_file.as_deref();
+                let resumed = self.pending_resume.take_if(|(name, _)| loaded == Some(name.as_str())).map(|(_, entry)| entry);
+                // A subtitle shift fits one file, not the next one: each file gets its own back
+                // (none, unless it was left off with one).
+                let delay = resumed.as_ref().map_or(0.0, |entry| entry.subtitle_delay);
+                if player.state().subtitle_delay != delay {
+                    player.set_subtitle_delay(delay);
+                }
+                // A subtitle given with the drop wins; otherwise look for one next to the video,
+                // named like it. The folder is read on a worker thread (it may be a slow drive).
+                if let Some(path) = self.pending_subtitle.take() {
+                    self.subtitle_lookup = None;
+                    if let Err(error) = player.add_subtitle_file(&path) {
+                        self.notice = Some(error.to_string());
+                    }
+                } else if let Some(file) = self.loaded_file.clone() {
+                    let (tx, rx) = mpsc::channel();
+                    let (ctx2, video) = (ctx.clone(), PathBuf::from(&file));
+                    std::thread::spawn(move || {
+                        let _ = tx.send(media::find_subtitle(&video));
+                        ctx2.request_repaint();
+                    });
+                    self.subtitle_lookup = Some((rx, file));
+                }
+                // Carry on where the file was left off last time.
+                if let Some(entry) = resumed {
+                    player.seek_to(entry.seconds);
+                    self.resume_guard = Some(entry.seconds);
+                }
+            }
+        }
+        // The subtitle lookup finished: attach it, if that video is still the one playing.
+        if let Some((rx, file)) = &self.subtitle_lookup {
+            let found = match rx.try_recv() {
+                Ok(found) => Some(found),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(None),
+            };
+            if let Some(found) = found {
+                let current = self.loaded_file.as_deref() == Some(file.as_str());
+                self.subtitle_lookup = None;
+                if let (true, Some(path), Ok(player)) = (current, found, &mut self.player) {
+                    self.auto_subtitle = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                    if let Err(error) = player.add_subtitle_file(&path) {
+                        self.auto_subtitle = None;
+                        self.notice = Some(error.to_string());
+                    }
+                }
+            }
+        }
+        if file_ended {
+            // A finished file has nothing to resume. Then play what the playlist says comes next.
+            if let Some(name) = self.loaded_file.take()
+                && self.settings.forget_position(&name)
+            {
+                self.persist();
+            }
+            if self.sleep == Sleep::EndOfFile {
+                // Wins over the playlist, repeat and the next episode.
+                self.sleep = Sleep::Off;
+                self.finished = true;
+            } else if let Some(next) = self.playlist.on_end_of_file() {
+                self.play(&next, false);
+            } else {
+                self.finished = true;
+                self.find_next_episode(ctx);
+            }
+        }
+        self.poll_next_episode();
     }
 
     /// Keyboard shortcuts (VLC-like) and dropped files.
@@ -1008,141 +1130,19 @@ impl App {
 }
 
 impl eframe::App for App {
-    /// Runs before `ui`, and also while the window is minimised.
+    /// Runs before every `ui`, and on its own while the window is hidden or minimised: whatever
+    /// must carry on then (the sleep timer, the player's news, the media keys) belongs here.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.sleep_tick(ctx);
-    }
-
-    /// Frees the player (and libmpv's OpenGL render context) now, while eframe's GL context is still
-    /// alive. Dropping it later, after eframe has destroyed its GL objects, could crash on exit.
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Remember where the file was left off, and wait for the settings to reach the disk.
-        self.remember_position(true);
-        if self.window_changed_at.take().is_some() {
-            self.persist();
-        }
-        self.saver = None;
-        self.instance = None; // gives the place back to the next copy
-        self.player = Err(PlayerError::NoGlContext); // placeholder: the window is closing
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-
-        // Drain events first, so `state()` below is fresh.
-        let mut file_ended = false;
-        let mut file_loaded = false;
-        let mut settings_changed = false;
-        if let Ok(player) = &mut self.player {
-            for event in player.poll_events() {
-                match event {
-                    PlayerEvent::Error(text) if self.auto_subtitle.as_deref().is_some_and(|name| text.contains(name)) => {
-                        // The subtitle found beside the video could not be read: skip it quietly.
-                        self.auto_subtitle = None;
-                    }
-                    PlayerEvent::Error(text) => {
-                        self.notice = Some(text);
-                        // The file being opened could not be played: do not keep offering it, and
-                        // do not let a queued subtitle attach to whatever opens next.
-                        if let Some(name) = self.opening.take() {
-                            self.pending_subtitle = None;
-                            if self.settings.remove_recent(&name) {
-                                settings_changed = true;
-                            }
-                        }
-                    }
-                    PlayerEvent::FileLoaded => file_loaded = true,
-                    PlayerEvent::EndOfFile => file_ended = true,
-                    PlayerEvent::TracksChanged => {
-                        self.audio = player.audio_tracks();
-                        self.subtitles = player.subtitle_tracks();
-                    }
-                }
-            }
-            self.hardware = player.hardware_decoder();
-        }
-        if settings_changed {
-            self.persist();
-        }
-        if file_loaded {
-            self.notice = None;
-            self.opening = None;
-            self.audio_auto = true;
-            if let Ok(player) = &mut self.player {
-                self.loaded_file = player.state().file.map(|f| f.to_string_lossy().into_owned());
-                // A picture of the previous file must never show for the new one.
-                self.preview_texture = None;
-                self.auto_subtitle = None;
-                // What was kept for this file last time, if this is the file that was asked for.
-                let loaded = self.loaded_file.as_deref();
-                let resumed = self.pending_resume.take_if(|(name, _)| loaded == Some(name.as_str())).map(|(_, entry)| entry);
-                // A subtitle shift fits one file, not the next one: each file gets its own back
-                // (none, unless it was left off with one).
-                let delay = resumed.as_ref().map_or(0.0, |entry| entry.subtitle_delay);
-                if player.state().subtitle_delay != delay {
-                    player.set_subtitle_delay(delay);
-                }
-                // A subtitle given with the drop wins; otherwise look for one next to the video,
-                // named like it. The folder is read on a worker thread (it may be a slow drive).
-                if let Some(path) = self.pending_subtitle.take() {
-                    self.subtitle_lookup = None;
-                    if let Err(error) = player.add_subtitle_file(&path) {
-                        self.notice = Some(error.to_string());
-                    }
-                } else if let Some(file) = self.loaded_file.clone() {
-                    let (tx, rx) = mpsc::channel();
-                    let (ctx2, video) = (ctx.clone(), PathBuf::from(&file));
-                    std::thread::spawn(move || {
-                        let _ = tx.send(media::find_subtitle(&video));
-                        ctx2.request_repaint();
-                    });
-                    self.subtitle_lookup = Some((rx, file));
-                }
-                // Carry on where the file was left off last time.
-                if let Some(entry) = resumed {
-                    player.seek_to(entry.seconds);
-                    self.resume_guard = Some(entry.seconds);
-                }
+        self.poll_player(ctx);
+        let keys = self.media_keys.as_ref().map(MediaKeys::pressed).unwrap_or_default();
+        for key in keys {
+            let paused = self.player.as_ref().is_ok_and(|p| p.state().paused);
+            if let Some(action) = actions::media_key_action(key, paused) {
+                self.apply(ctx, action);
+                ctx.request_repaint();
             }
         }
-        // The subtitle lookup finished: attach it, if that video is still the one playing.
-        if let Some((rx, file)) = &self.subtitle_lookup {
-            let found = match rx.try_recv() {
-                Ok(found) => Some(found),
-                Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(None),
-            };
-            if let Some(found) = found {
-                let current = self.loaded_file.as_deref() == Some(file.as_str());
-                self.subtitle_lookup = None;
-                if let (true, Some(path), Ok(player)) = (current, found, &mut self.player) {
-                    self.auto_subtitle = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                    if let Err(error) = player.add_subtitle_file(&path) {
-                        self.auto_subtitle = None;
-                        self.notice = Some(error.to_string());
-                    }
-                }
-            }
-        }
-        if file_ended {
-            // A finished file has nothing to resume. Then play what the playlist says comes next.
-            if let Some(name) = self.loaded_file.take()
-                && self.settings.forget_position(&name)
-            {
-                self.persist();
-            }
-            if self.sleep == Sleep::EndOfFile {
-                // Wins over the playlist, repeat and the next episode.
-                self.sleep = Sleep::Off;
-                self.finished = true;
-            } else if let Some(next) = self.playlist.on_end_of_file() {
-                self.play(&next, false);
-            } else {
-                self.finished = true;
-                self.find_next_episode(&ctx);
-            }
-        }
-        self.poll_next_episode();
         let state = self.player.as_ref().ok().map(Player::state);
 
         // The window title shows what is playing.
@@ -1154,6 +1154,33 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.shown_title = title;
         }
+
+        if let Some(media_keys) = &mut self.media_keys {
+            media_keys.show(state.and_then(|st| {
+                let title = st.file.as_ref()?.file_name()?.to_string_lossy().into_owned();
+                Some(NowPlaying { title, playing: !st.paused })
+            }));
+        }
+    }
+
+    /// Frees the player (and libmpv's OpenGL render context) now, while eframe's GL context is still
+    /// alive. Dropping it later, after eframe has destroyed its GL objects, could crash on exit.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Remember where the file was left off, and wait for the settings to reach the disk.
+        self.remember_position(true);
+        if self.window_changed_at.take().is_some() {
+            self.persist();
+        }
+        self.saver = None;
+        self.media_keys = None;
+        self.instance = None; // gives the place back to the next copy
+        self.player = Err(PlayerError::NoGlContext); // placeholder: the window is closing
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+
+        let state = self.player.as_ref().ok().map(Player::state);
 
         // Remember where the window is, once it has stopped moving.
         let info = ctx.input(|i| i.viewport().clone());
