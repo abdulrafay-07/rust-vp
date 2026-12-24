@@ -79,6 +79,19 @@ const THUMBNAIL_OPTIONAL_OPTIONS: &[(&str, &str)] = &[
     ("input-vo-keyboard", "no"),
 ];
 
+/// Helpers that libmpv starts by itself (each a script with a thread of its own): the statistics
+/// page, the console and others that only mpv's own key bindings can open. Those are switched off, so
+/// nothing in the program can reach them; together they take 2 MB in every instance.
+const UNUSED_SCRIPTS: &[&str] = &[
+    "load-stats-overlay",
+    "load-console",
+    "load-auto-profiles",
+    "load-select",
+    "load-positioning",
+    "load-commands",
+    "load-context-menu",
+];
+
 // `mpv_format` values.
 const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
@@ -447,12 +460,14 @@ unsafe extern "C" fn get_proc_address_trampoline(ctx: *mut c_void, name: *const 
 impl Mpv {
     /// Loads libmpv from `dll`, creates an instance and starts it with our options. `repaint` is
     /// asked to repaint whenever libmpv has news, so the UI can drain events in `poll_events`.
+    #[cfg_attr(windows, allow(dead_code))] // OpenGL is for the other systems
     pub(crate) fn new(dll: &Path, repaint: &egui::Context) -> Result<Self, PlayerError> {
         Self::start(dll, repaint, REQUIRED_OPTIONS, OPTIONAL_OPTIONS, OBSERVED)
     }
 
     /// libmpv draws into the window `wid` itself with Direct3D, and decodes without copying frames
     /// (issue 75).
+    #[cfg_attr(not(windows), allow(dead_code))] // only Windows has a window for it
     pub(crate) fn new_embedded(
         dll: &Path,
         repaint: &egui::Context,
@@ -466,13 +481,19 @@ impl Mpv {
         optional.extend([
             ("gpu-api", "d3d11"),
             ("hwdec", "d3d11va,auto-safe"),
+            // The graphics card does the work, whatever this says. Each thread keeps the tables of
+            // several pictures for itself, though: 20 MB for a full HD film with the usual four.
+            ("hwdec-threads", "1"),
             ("input-cursor", "no"),
             ("cursor-autohide", "no"),
         ]);
         // `config=no` also switches off libmpv's store of compiled shaders, so it would compile
-        // them again for the first video after every start. Give it a folder of our own.
+        // them again for the first video after every start, which also costs some 20 MB of memory
+        // until the program ends. Give it a folder of our own. libmpv only makes the last folder of
+        // the path, so make them all here; if that fails there is no store, which does no harm.
         let shaders = shader_cache_dir(std::env::var_os("LOCALAPPDATA"));
         if let Some(dir) = &shaders {
+            let _ = std::fs::create_dir_all(dir);
             optional.push(("gpu-shader-cache-dir", dir));
         }
         let mut mpv = Self::start(dll, repaint, &required, &optional, OBSERVED)?;
@@ -539,6 +560,10 @@ impl Mpv {
         for (name, value) in optional {
             // Ignored on purpose, see OPTIONAL_OPTIONS.
             let _ = mpv.set_option(name, value);
+        }
+        for name in UNUSED_SCRIPTS {
+            // Not every libmpv has all of them.
+            let _ = mpv.set_option(name, "no");
         }
 
         // SAFETY: `handle` is a live handle from mpv_create that has not been initialised yet.
@@ -689,6 +714,7 @@ impl Mpv {
     /// with eframe's GL context current (that is the case inside the app-creation closure).
     ///
     /// The returned context must be dropped **before** this `Mpv`.
+    #[cfg_attr(windows, allow(dead_code))] // OpenGL is for the other systems
     pub(crate) fn create_render_context(
         &self,
         loader: Arc<GlLoaderFn>,
@@ -1150,6 +1176,7 @@ impl RenderContext {
     /// Draws the current frame into the framebuffer `fbo` (an OpenGL framebuffer object id) of the
     /// given size. The GL context must be current. `internal_format` is the OpenGL internal format
     /// of its colour texture.
+    #[cfg_attr(windows, allow(dead_code))] // OpenGL is for the other systems
     pub(crate) fn render(&self, fbo: c_int, width: c_int, height: c_int, internal_format: c_int) {
         let mut target = OpenGlFbo {
             fbo,
