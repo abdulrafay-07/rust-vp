@@ -2,6 +2,9 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-23 — Claude B (mini player, issue 104)
+**Done (PR):** `T` or the "Mini" button shrinks the window to a small always-on-top one in the bottom right corner of where it was; floating controls, drag by the picture; `T`, `Esc` or "Full size" goes back (also to maximised / fullscreen). The small size is never saved. 4 new tests; window behaviour tried on Linux (virtual screen). **Not verified:** on Windows, including whether the video child window follows (the virtual screen shows no picture when small or fullscreen, on main too); second screen.
+
 ## 2026-12-23 — Claude B (new version message, issue 108)
 **Done (PR):** menu *Updates* with "Tell me when a new version is out" (off by default) and "Check now"; a bar with the number and a button to the release page; at most one automatic check a day, silent on failure. No new dependency. 3 tests. **Not verified:** not tried on Windows.
 
