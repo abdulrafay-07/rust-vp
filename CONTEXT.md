@@ -18,6 +18,7 @@
 | No fallback | If libmpv's child window cannot be made, `for_window` fails. It used to fall back to OpenGL. |
 | Media keys | The app asks Windows for the media controls when the first file is shown. |
 | Memory while playing | One hardware decoding thread (each keeps its own picture tables), mpv's built-in scripts are off, and the folder for compiled shaders is now really made: libmpv only creates the last folder of that path, so shaders were compiled again after every start. |
+| Memory while hovering the seek bar | The preview instance no longer keeps the film open: each picture is loaded on its own and everything is let go once it is drawn. From Matroska and WebM files only the one key frame is cut out (`keyframe.rs`, `hevc.rs`), so libmpv does not decode several 4K frames for one small picture. Other files are still opened whole. No `Player` signature changed. |
 
 ### Revision 10 → 11
 

@@ -26,6 +26,8 @@
 
 #[cfg(windows)]
 mod embed;
+mod hevc;
+mod keyframe;
 mod mpv;
 mod thumbs;
 #[cfg(not(windows))]
@@ -41,7 +43,7 @@ use std::time::{Duration, Instant};
 /// earlier that the seek is done), so the position does not jump back before it moves on.
 const SEEK_HOLD: Duration = Duration::from_millis(400);
 
-/// How long after the last preview request the preview instance keeps the file loaded.
+/// How long after the last preview request the finished previews of the file are kept.
 const PREVIEW_IDLE: Duration = Duration::from_secs(5);
 
 /// Lowest accepted volume, in percent.
@@ -974,7 +976,7 @@ impl Player {
         self.thumbs_asked = Some(Instant::now());
         self.thumbs_idle = false;
         if let Some(ctx) = &self.egui_ctx {
-            // So that the file is let go even if nothing else causes a frame.
+            // So that the pictures are let go even if nothing else causes a frame.
             ctx.request_repaint_after(PREVIEW_IDLE + Duration::from_millis(100));
         }
         if let Some(thumbnailer) = &mut self.thumbs {
@@ -1075,8 +1077,7 @@ impl Player {
             thumbnailer.poll();
             // The preview instance must not keep a file open that is no longer the one playing
             // (an open file cannot be deleted or renamed on Windows).
-            // It also lets go when no preview was asked for in a while: a loaded preview holds
-            // a few hundred megabytes for a large video (issue 75).
+            // It also lets go of the finished pictures when none was asked for in a while.
             let unused = self.thumbs_asked.is_none_or(|at| at.elapsed() >= PREVIEW_IDLE);
             if thumbnailer.file().is_some() {
                 let other = thumbnailer.file() != self.cache.state.file.as_deref();
