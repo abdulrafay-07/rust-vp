@@ -334,7 +334,9 @@ impl App {
                     self.notice = Some(error.to_string());
                     // Nothing is being opened after all: as for a file that turns out to be unplayable.
                     self.pending_subtitle = None;
+                    // Any other error is about the player, not the file: a libmpv that cannot be used.
                     if let Some(name) = self.opening.take()
+                        && matches!(error, PlayerError::OpenFailed(_))
                         && self.settings.remove_recent(&name)
                     {
                         self.persist();

@@ -528,7 +528,7 @@ impl Player {
 
     /// Tells a libmpv that was just started what the cache says. What [`Player::open`] sets for
     /// every file is left to it.
-    #[cfg(any(windows, test))]
+    #[cfg(windows)]
     fn pass_on_settings(&mut self) {
         let set = self.cache.state.clone();
         self.set_paused(set.paused);
