@@ -24,6 +24,8 @@ pub enum Tab {
 /// What the panel shows.
 pub struct PanelInfo<'a> {
     pub playlist: &'a Playlist,
+    /// The last file asked for, when it could not be opened.
+    pub failed: Option<&'a str>,
     pub tab: Tab,
     /// Recently opened files, newest first.
     pub recent: &'a [String],
@@ -53,6 +55,24 @@ pub fn file_icon(path: &Path) -> Icon {
 /// `1 file`, `6 files`.
 pub fn count_words(count: usize) -> String {
     if count == 1 { "1 file".to_owned() } else { format!("{count} files") }
+}
+
+/// What stands in front of a file in the playlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lead {
+    Number,
+    /// The bars that say "playing now".
+    Playing,
+    /// This is where the playlist is, but the file could not be opened.
+    Failed,
+}
+
+fn lead_for(path: &Path, current: bool, failed: Option<&str>) -> Lead {
+    match (current, failed) {
+        (false, _) => Lead::Number,
+        (true, Some(name)) if path.to_string_lossy() == name => Lead::Failed,
+        (true, _) => Lead::Playing,
+    }
 }
 
 /// Grey words in the middle of an empty list.
@@ -120,10 +140,10 @@ fn up_next(ui: &mut Ui, tools: Rect, list: Rect, foot: Rect, info: &PanelInfo<'_
             for (index, path) in playlist.items().iter().enumerate() {
                 let now = playlist.current_index() == Some(index);
                 let number = (index + 1).to_string();
-                let lead = |ui: &Ui, at: egui::Pos2, _pointed: bool| {
-                    if now {
-                        icons::paint(ui.painter(), Icon::Bars, at, 16.0, colors(ui).accent);
-                    } else {
+                let lead = |ui: &Ui, at: egui::Pos2, _pointed: bool| match lead_for(path, now, info.failed) {
+                    Lead::Playing => icons::paint(ui.painter(), Icon::Bars, at, 16.0, colors(ui).accent),
+                    Lead::Failed => icons::paint(ui.painter(), Icon::Warning, at, 16.0, colors(ui).danger),
+                    Lead::Number => {
                         put(ui.painter(), at, Align2::CENTER_CENTER, one_line(ui, &number, Text::Caption.regular(), colors(ui).text_3, 28.0));
                     }
                 };
@@ -232,8 +252,17 @@ pub fn show(ui: &mut Ui, rect: Rect, info: &PanelInfo<'_>) -> Vec<Action> {
 
 #[cfg(test)]
 mod tests {
-    use super::{count_words, display_name, is_sound};
+    use super::{Lead, count_words, display_name, is_sound, lead_for};
     use std::path::Path;
+
+    #[test]
+    fn a_file_that_could_not_be_opened_is_not_called_playing() {
+        let (good, bad) = (Path::new("a/good.mkv"), Path::new("a/bad.mkv"));
+        assert_eq!(lead_for(good, true, None), Lead::Playing);
+        assert_eq!(lead_for(bad, true, Some("a/bad.mkv")), Lead::Failed);
+        assert_eq!(lead_for(good, true, Some("a/bad.mkv")), Lead::Playing, "the next file plays");
+        assert_eq!(lead_for(bad, false, Some("a/bad.mkv")), Lead::Number);
+    }
 
     #[test]
     fn files_are_called_by_their_name_and_sound_is_told_from_film() {

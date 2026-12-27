@@ -127,6 +127,8 @@ pub struct App {
     resume_guard: Option<f64>,
     /// The file being opened; if opening fails it leaves the recent list again.
     opening: Option<String>,
+    /// The last file asked for, when it could not be opened: the playlist must not call it playing.
+    failed: Option<String>,
     /// The file that has finished loading (positions are only remembered for it).
     loaded_file: Option<String>,
     last_position_save: Instant,
@@ -141,6 +143,8 @@ pub struct App {
     /// Files just dropped on the window while a playlist exists: waiting for "add or replace?".
     /// (the files, a subtitle file dropped with them).
     pending_drop: Option<(Vec<PathBuf>, Option<PathBuf>)>,
+    /// "Clear history" was pressed: waiting for a yes, because it cannot be undone.
+    asking_clear: bool,
     /// A folder scan running on a worker thread: result, files dropped with it, subtitle, shift.
     scan: Option<FolderScan>,
     /// Looking for a subtitle beside the video that just loaded (worker thread), and for which file.
@@ -253,6 +257,7 @@ impl App {
             pending_resume: None,
             resume_guard: None,
             opening: None,
+            failed: None,
             loaded_file: None,
             last_position_save: Instant::now(),
             audio: Vec::new(),
@@ -271,6 +276,7 @@ impl App {
             shown_title: String::new(),
             window_changed_at: None,
             pending_drop: None,
+            asking_clear: false,
             scan: None,
             subtitle_lookup: None,
             preview_texture: None,
@@ -357,6 +363,8 @@ impl App {
     /// picked this file (it goes into the recent list), false for the playlist moving on by itself.
     fn play(&mut self, path: &Path, chosen: bool) {
         self.notice = None;
+        self.failed = None;
+        self.asking_clear = false;
         self.finished = false;
         self.extras.section_start = None;
         // What is known about the picture belongs to the file we are leaving.
@@ -388,9 +396,11 @@ impl App {
                     // Any other error is about the player, not the file: a libmpv that cannot be used.
                     if let Some(name) = self.opening.take()
                         && matches!(error, PlayerError::OpenFailed(_))
-                        && self.settings.remove_recent(&name)
                     {
-                        self.persist();
+                        if self.settings.remove_recent(&name) {
+                            self.persist();
+                        }
+                        self.failed = Some(name);
                     }
                 }
             }
@@ -574,6 +584,7 @@ impl App {
                             if self.settings.remove_recent(&name) {
                                 settings_changed = true;
                             }
+                            self.failed = Some(name);
                         }
                     }
                     PlayerEvent::FileLoaded => file_loaded = true,
@@ -1006,6 +1017,15 @@ impl App {
                 return ctx.request_repaint();
             }
             Action::ClearHistory => {
+                self.asking_clear = true;
+                return;
+            }
+            Action::ClearHistoryNo => {
+                self.asking_clear = false;
+                return;
+            }
+            Action::ClearHistoryYes => {
+                self.asking_clear = false;
                 self.settings.clear_history();
                 return self.persist();
             }
@@ -1112,6 +1132,8 @@ impl App {
             | Action::MoveItem { .. }
             | Action::ClearPlaylist
             | Action::ClearHistory
+            | Action::ClearHistoryYes
+            | Action::ClearHistoryNo
             | Action::ToggleShuffle
             | Action::CycleRepeat
             | Action::ToggleNextInFolder
@@ -1212,6 +1234,16 @@ impl App {
                 Some(0) => actions.push(Action::DropAdd),
                 Some(_) => actions.push(Action::DropReplace),
                 None if clicks.close => actions.push(Action::DropCancel),
+                None => {}
+            }
+        }
+        if self.asking_clear {
+            let text = "Forget the recent files and where each one was left off? This cannot be undone.";
+            let buttons = [("Clear history", false), ("Keep", true)];
+            let strip = Strip { icon: Icon::Warning, tone: Tone::Plain, strong: "", text, buttons: &buttons, close: None };
+            match strips::show(ui, "strip_clear", rest, &strip).button {
+                Some(0) => actions.push(Action::ClearHistoryYes),
+                Some(_) => actions.push(Action::ClearHistoryNo),
                 None => {}
             }
         }
@@ -1345,6 +1377,7 @@ impl App {
                 rest.max.x = panel.left();
                 let panel_info = playlist_panel::PanelInfo {
                     playlist: &self.playlist,
+                    failed: self.failed.as_deref(),
                     tab: self.tab,
                     recent: &self.settings.recent,
                     resume: &self.settings.resume,
@@ -1383,9 +1416,10 @@ impl App {
                 None => true,
             });
         // The video is a window of its own above everything drawn here. For sound it has nothing
-        // to show, so it gets a corner of the picture (black on black) and the name is drawn where
-        // it was. A card floating over it would do too, but would keep the window redrawing.
-        let video = if sound_only { egui::Rect::from_min_size(picture.min, egui::Vec2::splat(S2)) } else { picture };
+        // to show (Windows paints it grey), so it goes just outside the program's window and the
+        // name is drawn where it was. A card floating over it would do too, but would keep the
+        // window redrawing.
+        let video = if sound_only { egui::Rect::from_min_size(full.min - egui::Vec2::splat(2.0 * S2), egui::Vec2::splat(S2)) } else { picture };
         match &mut self.player {
             Ok(player) => player.paint(ui, video),
             Err(_) => {
