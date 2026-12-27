@@ -118,12 +118,18 @@ fn next_shape(fill: bool, aspect: Option<f64>) -> (bool, Option<f64>, &'static s
     if fill {
         return (false, Some(SHAPES[0].1), SHAPES[0].0);
     }
-    let Some(now) = aspect else { return (true, None, "Fill the window") };
+    let Some(now) = aspect else { return (true, None, "Fill the window: edges cut off (A for the next shape)") };
     let index = SHAPES.iter().position(|(_, r)| (r - now).abs() < 0.001);
     match index.and_then(|i| SHAPES.get(i + 1)) {
         Some(&(name, ratio)) => (false, Some(ratio), name),
         None => (false, None, "Whole picture"),
     }
+}
+
+/// Whether the next files are filled too, after the A key. The key is easily pressed by accident, so
+/// it can switch the remembered choice off but not on; only the Picture page does that.
+fn fill_after_key(remembered: bool, fill: bool) -> bool {
+    remembered && fill
 }
 
 fn next_zoom(zoom: f64) -> f64 {
@@ -170,6 +176,14 @@ fn free_picture_name(folder: &Path, video: &Path, position: f64, given: &[PathBu
 }
 
 impl App {
+    /// Remembers whether files are opened with the picture filling the window.
+    fn keep_fill(&mut self, fill: bool) {
+        if self.settings.fill != fill {
+            self.settings.fill = fill;
+            self.persist();
+        }
+    }
+
     pub(super) fn apply_extra(&mut self, extra: Extra) {
         let Ok(player) = &mut self.player else { return };
         let st = player.state();
@@ -180,7 +194,10 @@ impl App {
                 player.set_clear_voices(!st.clear_voices);
                 self.extras.say(Icon::Audio, if st.clear_voices { "Clear voices off" } else { "Clear voices on" });
             }
-            Extra::ToggleFill => player.set_fill(!st.fill),
+            Extra::ToggleFill => {
+                player.set_fill(!st.fill);
+                self.keep_fill(!st.fill);
+            }
             _ if !loaded => {}
             Extra::AudioDelayBy(delta) => player.set_audio_delay(step_tenths(st.audio_delay, delta)),
             Extra::AudioDelayReset => player.set_audio_delay(0.0),
@@ -193,12 +210,14 @@ impl App {
             Extra::SetShape(aspect) => {
                 player.set_fill(false);
                 player.set_aspect(aspect);
+                self.keep_fill(false);
             }
             Extra::StepShape => {
                 let (fill, aspect, name) = next_shape(st.fill, st.aspect);
                 player.set_fill(fill);
                 player.set_aspect(aspect);
                 self.extras.say(Icon::Picture, name);
+                self.keep_fill(fill_after_key(self.settings.fill, fill));
             }
             Extra::SavePicture => {
                 let Some(video) = st.file.filter(|_| st.video_size.is_some()) else { return };
@@ -295,9 +314,16 @@ mod tests {
             (fill, aspect) = (next.0, next.1);
             seen.push(next.2);
         }
-        assert_eq!(seen, ["Fill the window", "16:9", "4:3", "2.35:1", "Whole picture"]);
+        assert!(seen[0].starts_with("Fill the window"));
+        assert_eq!(seen[1..], ["16:9", "4:3", "2.35:1", "Whole picture"]);
         assert_eq!(next_zoom(1.0), 1.15);
         assert_eq!(next_zoom(1.5), 1.0);
+    }
+
+    #[test]
+    fn the_shape_key_never_makes_later_files_fill() {
+        assert!(!fill_after_key(false, true), "one press by accident is for this file only");
+        assert!(!fill_after_key(true, false), "but it can switch a remembered fill off");
     }
 
     #[test]

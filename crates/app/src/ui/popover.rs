@@ -244,6 +244,7 @@ fn picture(ui: &mut Ui, info: &PopoverInfo<'_>, st: &PlaybackState, actions: &mu
     if let Some(zoom) = field(ui, "Zoom", "", |ui| segmented(ui, &zooms, chosen, zooms.len(), loaded)).and_then(|index| ZOOMS.get(index)) {
         actions.push(Action::Extra(Extra::SetZoom(*zoom)));
     }
+    note(ui, "Filling the window cuts off the edges, and is kept for later files.");
     note(ui, "Zoom is for black bars that are part of the film. Keys: A shape, Z zoom.");
     hairline(ui);
     let has_picture = loaded && st.video_size.is_some();
