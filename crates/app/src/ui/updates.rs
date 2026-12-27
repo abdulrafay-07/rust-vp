@@ -1,8 +1,7 @@
-//! The state behind the "Updates" menu and its bar. The request itself is in `update.rs`.
+//! The state behind the Updates page and its strip. The request itself is in `update.rs`.
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::actions::Action;
 use crate::settings::Settings;
 use crate::update;
 
@@ -12,10 +11,19 @@ pub struct Updates {
     rx: Option<Receiver<Option<String>>>,
     /// "Check now" was pressed: say what came of it, also when that is nothing new or a failure.
     asked: bool,
-    /// What the bar says.
+    /// What the strip says.
     message: Option<String>,
-    /// The newer version the bar offers.
+    /// The newer version the strip offers.
     newer: Option<String>,
+}
+
+/// What the strip above the picture shows.
+pub struct Note<'a> {
+    /// The news, in the heavier weight ("Version 0.3.0 is out."); empty when there is none.
+    pub strong: String,
+    pub text: &'a str,
+    /// A newer version can be looked at.
+    pub offer: bool,
 }
 
 impl Updates {
@@ -41,7 +49,7 @@ impl Updates {
     pub fn check_now(&mut self, ctx: &egui::Context) {
         self.asked = true;
         self.newer = None;
-        self.message = Some("Checking for a new version...".to_owned());
+        self.message = Some("Checking for a new version\u{2026}".to_owned());
         self.start(ctx);
     }
 
@@ -59,7 +67,7 @@ impl Updates {
     }
 
     fn offer(&mut self, tag: String) {
-        self.message = Some(format!("Version {} is out.", tag.trim_start_matches('v')));
+        self.message = Some(format!("You have {}.", update::CURRENT));
         self.newer = Some(tag);
     }
 
@@ -107,21 +115,10 @@ impl Updates {
         self.newer = None;
     }
 
-    /// The bar above the picture (nothing when there is nothing to say).
-    pub fn bar(&self, ui: &mut egui::Ui) -> Option<Action> {
-        let message = self.message.as_deref()?;
-        let mut action = None;
-        egui::Panel::top("update").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(message);
-                if self.newer.is_some() && ui.button("Open release page").clicked() {
-                    action = Some(Action::OpenReleasePage);
-                }
-                if ui.small_button("Dismiss").clicked() {
-                    action = Some(Action::DismissUpdate);
-                }
-            });
-        });
-        action
+    /// What the strip above the picture says (nothing when there is nothing to say).
+    pub fn note(&self) -> Option<Note<'_>> {
+        let text = self.message.as_deref()?;
+        let strong = self.newer.as_deref().map(|tag| format!("Version {} is out.", tag.trim_start_matches('v'))).unwrap_or_default();
+        Some(Note { strong, text, offer: self.newer.is_some() })
     }
 }
