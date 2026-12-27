@@ -58,8 +58,11 @@ pub enum Action {
     RemoveAt { index: usize, path: PathBuf },
     MoveItem { from: usize, to: usize, path: PathBuf },
     ClearPlaylist,
-    /// Forget the recent files and every resume position.
+    /// Ask whether to forget the recent files and every resume position.
     ClearHistory,
+    /// The answers to that question.
+    ClearHistoryYes,
+    ClearHistoryNo,
     ToggleShuffle,
     CycleRepeat,
     /// Turn "play the next file in the folder" on or off.

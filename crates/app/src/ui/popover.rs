@@ -274,6 +274,10 @@ fn sleep(ui: &mut Ui, info: &PopoverInfo<'_>, actions: &mut Vec<Action>) {
 }
 
 fn chapters(ui: &mut Ui, info: &PopoverInfo<'_>, st: &PlaybackState, actions: &mut Vec<Action>) {
+    // The page can still be open when the next file has none.
+    if info.chapters.is_empty() {
+        return note(ui, if st.file.is_some() { "This file has no chapters." } else { "Nothing is open." });
+    }
     let playing = extras::chapter_at(info.chapters, st.position);
     for (index, chapter) in info.chapters.iter().enumerate() {
         let (when, name) = (format_time(chapter.start), extras::chapter_name(info.chapters, index));
