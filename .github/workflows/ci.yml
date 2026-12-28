@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
 permissions:
   contents: read
 env:
@@ -19,10 +19,10 @@ jobs:
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked
       - name: Release build for the dev artifact (a debug egui app is far too slow to test with)
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         run: cargo build --release --locked -p rust-vp
       - name: Package dev build (app + pinned libmpv + license texts)
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         shell: bash
         run: |
           mkdir dist
@@ -33,9 +33,11 @@ jobs:
           echo "af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3  libmpv.7z" | sha256sum -c -
           7z e libmpv.7z libmpv-2.dll -r -odist -y
           test -f dist/libmpv-2.dll
+          # libmpv does not load without vulkan-1.dll, which PCs with older graphics do not have.
+          bash .github/scripts/build-vulkan-loader.sh dist
           cp assets/licenses/*.txt dist/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         with:
           name: rust-vp-windows
           path: dist/

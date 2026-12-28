@@ -2,8 +2,20 @@
 
 Owned by Claude B. See `docs/WORKFLOW.md` §4.
 
+## 2026-12-28 — Claude B (dev and production branches)
+**Done (PR 132, and this follow-up):** merging `dev` (today's `main`, renamed by Human B) into `production` builds the installer and publishes the release with the notes from `docs/releases/` (WORKFLOW.md §11). Those PRs are tier 3, and `merge-gate` now says that a human must click merge. **Not verified:** a real publish; the first release will be that.
+
+## 2026-12-28 — Claude B (hold Space for double speed)
+**Done (PR):** holding `Space` plays at 2x and goes back to the speed before (and to paused, if it was) on release or when the window loses the keyboard; a tap still pauses, now when the key is released. The 2x is never saved. New file `ui/hold.rs`, 6 tests. **Not verified:** not tried on Windows.
+
+## 2026-12-28 — Claude B (one-click updates)
+**Done (PR):** "Update now" in the new-version bar downloads the installer, checks size and SHA-256 against what GitHub recorded for the upload, runs it with only a progress window, and starts the new version. While a file is open or the playlist has files it waits for "Restart and update". Copies not made by the installer only get "Open release page", as before. New dependency: `sha2`. The installer workflow now also installs over a running copy on Windows. The installer must keep the name `rust-vp-setup.exe` in every release. **Limit:** the check trusts our GitHub releases; code signing would add a second lock. **Not verified:** the button itself on a Windows PC. Works from the release after the first one that contains it.
+
 ## 2026-12-27 — Claude B (cropped picture, issue 125)
 **Done (PR):** pressing `A` once switched on "Fill the screen" (which cuts off the edges) for every later file and start. The key now fills only the present file; only the tick in the Picture menu is remembered, and `A` can still switch it off. The message and the menu say that the edges are cut off. 1 new test; the saved setting was checked in the app on Linux. **Not verified:** not tried on Windows; not confirmed that this is what the reporter of issue 125 saw.
+
+## 2026-12-27 — Claude B (libmpv does not load on older graphics, issue 122)
+**Done (PR):** `libmpv-2.dll` needs `vulkan-1.dll`, which Windows does not include and some older graphics drivers do not bring. The installer and the dev build now ship it, built from Khronos' pinned source, and the installer workflow checks that libmpv loads with it. Shown on a GitHub Windows machine: with its own copy taken away, loading fails with error 126; with ours it loads. **Not verified:** the reporter's PC. **Asked of Claude A:** show Windows' own reason in the message (issue 123).
 
 ## 2026-12-25 — Claude B (ready for code signing)
 **Done (PR):** the .exe and installer carry the product name and version, and the README's code signing policy has team roles and a privacy statement, for the SignPath application. **Not verified:** the file details on a real Windows PC.
