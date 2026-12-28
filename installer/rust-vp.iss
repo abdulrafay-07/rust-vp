@@ -47,6 +47,8 @@ Name: "openwith"; Description: "Show rust-vp in the ""Open with"" list of video 
 Source: "..\dist\rust-vp.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; The video library, loaded at run time (LGPL): it must sit next to the program.
 Source: "..\dist\libmpv-2.dll"; DestDir: "{app}"; Flags: ignoreversion
+; libmpv does not load without this one. Graphics drivers bring it, but not those for older cards.
+Source: "..\dist\vulkan-1.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\icon\rust-vp.ico"; DestDir: "{app}"; Flags: ignoreversion
 ; Licenses: our own (Apache-2.0), and the text and source information for libmpv.
 Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "LICENSE-rust-vp.txt"; Flags: ignoreversion
@@ -112,6 +114,15 @@ Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 
 [Run]
 Filename: "{app}\rust-vp.exe"; Description: "Start rust-vp"; Flags: nowait postinstall skipifsilent unchecked
+; "Update now" in the app runs this installer with /SILENT /startapp=1: start the new version again.
+Filename: "{app}\rust-vp.exe"; Flags: nowait; Check: StartAfterUpdate
 
 ; The settings file (%APPDATA%\rust-vp\settings.json) is left alone when uninstalling: it is the
 ; user's own data (recent files, where each movie was left off).
+
+; Last, because the comments above are not allowed in here.
+[Code]
+function StartAfterUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:startapp|0}') = '1');
+end;

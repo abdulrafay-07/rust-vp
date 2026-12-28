@@ -106,7 +106,7 @@ The bar under the picture has only what is needed all the time: play, sound, and
 
 | Key | Does |
 |---|---|
-| `Space` | pause / play |
+| `Space` | tap: pause / play; hold: double speed until you let go |
 | `←` `→` | skip 5 s back / forward (hold `Shift` for 30 s) |
 | `↑` `↓` | volume ± 5 % |
 | `M` | mute |
@@ -142,8 +142,8 @@ Volume, mute, playback speed, subtitle size, clear voices, fill the window (when
 ## 🔒 Privacy
 
 - **No telemetry, no accounts, no ads.** The program does not "phone home".
-- Only two things ever use the internet, and only if you ask: *Find subtitles online…* and the new-version check. *Find subtitles online…* sends the **file name** of the video (not the video), the language you picked, and your internet address (as any website sees). It never runs by itself.
-- **New versions:** *Controls → Updates → Tell me when a new version is out* is **off** unless you switch it on; then the app asks GitHub at most once a day. *Check now* asks once when you press it. GitHub sees your internet address; nothing about you or your files is sent, and nothing is downloaded or installed.
+- Only two things ever use the internet, and only if you ask: *Find subtitles online…* and new versions (the check and *Update now*). *Find subtitles online…* sends the **file name** of the video (not the video), the language you picked, and your internet address (as any website sees). It never runs by itself.
+- **New versions:** *Controls → Updates → Tell me when a new version is out* is **off** unless you switch it on; then the app asks GitHub at most once a day. *Check now* asks once when you press it. GitHub sees your internet address; nothing about you or your files is sent. *Update now* (only when you press it) downloads the new installer from this repository's releases, checks that it is exactly the published file (SHA-256), installs it and starts the app again.
 - Everything you set stays on your PC in `%APPDATA%\rust-vp\settings.json` (see above).
 - While a file is loaded, its **file name** is given to Windows for the media box (the one that appears with the volume or media keys, also on the lock screen). It stays on your PC.
 - The "one window" feature talks only to itself on your own PC (`127.0.0.1`); nothing leaves your computer.
@@ -157,7 +157,7 @@ cargo build --release -p rust-vp      # builds target/release/rust-vp.exe
 cargo test --workspace                # runs the tests
 ```
 
-Put `libmpv-2.dll` (the pinned build, checked by SHA-256, is published in this repository's `libmpv-mirror-…` release) next to `rust-vp.exe`. It is loaded at run time, so a missing file shows a message instead of a crash.
+Put `libmpv-2.dll` (the pinned build, checked by SHA-256, is published in this repository's `libmpv-mirror-…` release) next to `rust-vp.exe`. It is loaded at run time, so a missing file shows a message instead of a crash. libmpv itself needs a `vulkan-1.dll`: most graphics drivers bring one, and the installer includes one for PCs that have none.
 
 <details>
 <summary><b>📚 For contributors</b></summary>

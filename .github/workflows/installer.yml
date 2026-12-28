@@ -3,9 +3,10 @@
 name: installer
 on:
   pull_request:
-    paths: ['installer/**', 'assets/icon/**', '.github/workflows/installer.yml']
+    paths: ['installer/**', 'assets/icon/**', '.github/workflows/installer.yml', '.github/scripts/*vulkan*', '.github/scripts/check-libmpv-loads.rs']
   push:
-    branches: [main]
+    branches: [main, dev]
+  workflow_call: # release.yml builds the released installer with these same steps
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,6 +30,15 @@ jobs:
           echo "af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3  libmpv.7z" | sha256sum -c -
           7z e libmpv.7z libmpv-2.dll -r -odist -y
           test -f dist/libmpv-2.dll
+      - name: Build the Vulkan loader that libmpv needs (pinned source; missing on PCs with older graphics)
+        shell: bash
+        run: bash .github/scripts/build-vulkan-loader.sh dist
+      - name: Check that libmpv loads with only the files we ship
+        shell: bash
+        run: |
+          rustc --edition 2024 -o dist/check.exe .github/scripts/check-libmpv-loads.rs
+          dist/check.exe
+          rm -f dist/check.*
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup -y --no-progress
@@ -39,6 +49,28 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" installer\rust-vp.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
           Get-ChildItem installer-out
+      - name: Try "Update now" (install, then install again over the running app)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          # The same options as in crates/app/src/update.rs.
+          $options = '/SILENT', '/NORESTART', '/startapp=1'
+          function Install {
+            $setup = Start-Process installer-out\rust-vp-setup.exe -ArgumentList $options -PassThru
+            if (-not $setup.WaitForExit(120000)) { throw "The installer did not finish" }
+            if ($setup.ExitCode -ne 0) { throw "The installer failed with exit code $($setup.ExitCode)" }
+            Start-Sleep 5
+            $app = @(Get-Process rust-vp -ErrorAction SilentlyContinue)
+            if ($app.Count -ne 1) { throw "Expected one running rust-vp, found $($app.Count)" }
+            $app[0]
+          }
+          $first = Install
+          # can_install in update.rs looks for this file.
+          if (-not (Test-Path (Join-Path (Split-Path $first.Path) unins000.exe))) { throw "No unins000.exe beside the app" }
+          $second = Install
+          if ($second.Id -eq $first.Id) { throw "The old copy is still running" }
+          "Updated: process $($first.Id) was replaced by $($second.Id), $($second.Path)"
+          Stop-Process -Id $second.Id
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rust-vp-installer

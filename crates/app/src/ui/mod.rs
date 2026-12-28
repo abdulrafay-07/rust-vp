@@ -15,6 +15,7 @@ mod actions;
 mod bar;
 mod extras;
 mod folder;
+mod hold;
 mod icons;
 mod mini;
 mod online_window;
@@ -43,6 +44,7 @@ use crate::settings::{self, ResumeEntry, Saver, Settings};
 use crate::window;
 use actions::{Action, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, is_subtitle_file};
 use extras::Extra;
+use hold::Hold;
 use icons::Icon;
 use online_window::Online;
 use playlist_panel::Tab;
@@ -190,6 +192,8 @@ pub struct App {
     sleep: Sleep,
     /// The small always-on-top window.
     mini: mini::Mini,
+    /// Space held for double speed.
+    hold: Hold,
     /// Short messages and the half-set section to repeat.
     extras: extras::Extras,
 }
@@ -270,6 +274,7 @@ impl App {
             next_episode: None,
             sleep: Sleep::Off,
             mini: mini::Mini::default(),
+            hold: Hold::default(),
             extras: extras::Extras::default(),
             last_pointer_move: Instant::now(),
             last_pointer_pos: None,
@@ -281,7 +286,7 @@ impl App {
             subtitle_lookup: None,
             preview_texture: None,
             online: Online::Closed,
-            updates: updates::Updates::default(),
+            updates: updates::Updates::new(),
             key_input: String::new(),
             key_asked: false,
             loaded_at: None,
@@ -366,6 +371,7 @@ impl App {
         self.failed = None;
         self.asking_clear = false;
         self.finished = false;
+        self.hold.new_file();
         self.extras.section_start = None;
         // What is known about the picture belongs to the file we are leaving.
         self.loaded_at = None;
@@ -725,7 +731,6 @@ impl App {
                 return;
             }
             let seek = if i.modifiers.shift { SEEK_STEP_LONG } else { SEEK_STEP };
-            if i.key_pressed(egui::Key::Space) { out.push(Action::TogglePause); }
             if i.key_pressed(egui::Key::ArrowLeft) { out.push(Action::SeekBy(-seek)); }
             if i.key_pressed(egui::Key::ArrowRight) { out.push(Action::SeekBy(seek)); }
             if i.key_pressed(egui::Key::ArrowUp) { out.push(Action::VolumeBy(VOLUME_STEP)); }
@@ -1049,6 +1054,7 @@ impl App {
                 return self.persist();
             }
             Action::CheckForUpdate => return self.updates.check_now(ctx),
+            Action::UpdateNow => return self.updates.update_now(ctx),
             Action::OpenReleasePage => return self.updates.open_page(),
             Action::DismissUpdate => return self.updates.dismiss(),
             Action::Extra(extra) => return self.apply_extra(extra),
@@ -1076,7 +1082,10 @@ impl App {
                     self.notice = Some(error.to_string());
                 }
             }
-            Action::SetSpeed(speed) => player.set_speed(speed),
+            Action::SetSpeed(speed) => {
+                self.hold.speed_chosen();
+                player.set_speed(speed);
+            }
             Action::SubtitleDelayBy(delta) => {
                 player.set_subtitle_delay(actions::step_tenths(player.state().subtitle_delay, delta));
             }
@@ -1084,6 +1093,7 @@ impl App {
             Action::SetSubtitleScale(scale) => player.set_subtitle_scale(scale.clamp(SUBTITLE_SCALE_MIN, SUBTITLE_SCALE_MAX)),
             Action::SubtitleScaleReset => player.set_subtitle_scale(1.0),
             Action::StepSpeed(faster) => {
+                self.hold.speed_chosen();
                 let speed = player.state().speed;
                 player.set_speed(actions::step_speed(speed, faster));
             }
@@ -1150,6 +1160,7 @@ impl App {
             | Action::ExitFullscreen
             | Action::ToggleUpdateCheck
             | Action::CheckForUpdate
+            | Action::UpdateNow
             | Action::OpenReleasePage
             | Action::DismissUpdate
             | Action::Extra(_)
@@ -1162,6 +1173,7 @@ impl App {
     pub fn logic(&mut self, ctx: &egui::Context) {
         self.sleep_tick(ctx);
         self.poll_player(ctx);
+        self.hold_focus_check(ctx);
         let keys = self.media_keys.as_ref().map(MediaKeys::pressed).unwrap_or_default();
         for key in keys {
             let paused = self.player.as_ref().is_ok_and(|p| p.state().paused);
@@ -1247,13 +1259,23 @@ impl App {
                 None => {}
             }
         }
-        // News can wait until the picture is not all there is.
-        if !floating && let Some(note) = self.updates.note() {
-            let buttons: &[(&str, bool)] = if note.offer { &[("Open the release page", true)] } else { &[] };
-            let strip = Strip { icon: Icon::Update, tone: Tone::News, strong: &note.strong, text: note.text, buttons, close: Some("Close") };
+        // News can wait until the picture is not all there is, unless the user asked for it.
+        if let Some(note) = self.updates.note().filter(|note| !floating || (note.wanted && !self.mini.is_on())) {
+            let mut buttons = Vec::new();
+            let mut answers = Vec::new();
+            if let Some(words) = note.install {
+                buttons.push((words, true));
+                answers.push(Action::UpdateNow);
+            }
+            if note.offer {
+                buttons.push(("Open the release page", note.install.is_none()));
+                answers.push(Action::OpenReleasePage);
+            }
+            let close = Some(if note.running { "Cancel" } else { "Close" });
+            let strip = Strip { icon: Icon::Update, tone: Tone::News, strong: &note.strong, text: note.text, buttons: &buttons, close };
             let clicks = strips::show(ui, "strip_update", rest, &strip);
-            if clicks.button.is_some() {
-                actions.push(Action::OpenReleasePage);
+            if let Some(index) = clicks.button {
+                actions.push(answers.swap_remove(index));
             }
             if clicks.close {
                 actions.push(Action::DismissUpdate);
@@ -1306,16 +1328,17 @@ impl App {
             if self.finished && !st.paused && st.duration > 0.0 && st.position < st.duration - 1.0 {
                 self.finished = false;
             }
+            let speed = self.hold.lasting_speed(st.speed);
             // Volume, mute, speed and subtitle size are remembered as soon as they change.
             if (st.volume - self.settings.volume).abs() > 0.01
                 || st.muted != self.settings.muted
-                || (st.speed - self.settings.speed).abs() > 0.001
+                || (speed - self.settings.speed).abs() > 0.001
                 || (st.subtitle_scale - self.settings.subtitle_scale).abs() > 0.001
                 || st.clear_voices != self.settings.clear_voices
             {
                 self.settings.volume = st.volume;
                 self.settings.muted = st.muted;
-                self.settings.speed = st.speed;
+                self.settings.speed = speed;
                 self.settings.subtitle_scale = st.subtitle_scale;
                 self.settings.clear_voices = st.clear_voices;
                 self.persist();
@@ -1324,6 +1347,7 @@ impl App {
         self.remember_position(false);
 
         let mut pending: Vec<Action> = Self::input_actions(&ctx);
+        pending.extend(self.hold_tick(&ctx));
         pending.extend(self.poll_dialog());
         pending.extend(self.poll_scan());
         pending.extend(self.poll_online());
@@ -1331,6 +1355,10 @@ impl App {
         if self.updates.poll(&mut self.settings) {
             self.persist();
         }
+
+        // Also a paused film, and the playlist, which is not kept: closing would lose the user's place.
+        let in_use = state.as_ref().is_some_and(|st| st.file.is_some()) || !self.playlist.is_empty();
+        self.updates.poll_download(&ctx, in_use);
 
         let fullscreen = Self::is_fullscreen(&ctx);
         let mini = self.mini.is_on();

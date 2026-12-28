@@ -79,6 +79,10 @@ impl Extras {
         self.message = Some((icon, text.into(), Instant::now()));
     }
 
+    pub fn quiet(&mut self) {
+        self.message = None;
+    }
+
     /// Draws the message with its top left corner at `at`.
     pub fn show_message(&mut self, ctx: &egui::Context, at: egui::Pos2) {
         let Some((icon, text, since)) = &self.message else { return };

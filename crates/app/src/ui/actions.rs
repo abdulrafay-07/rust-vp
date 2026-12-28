@@ -42,6 +42,8 @@ pub enum Action {
     ToggleUpdateCheck,
     /// "Check now" on the Updates page.
     CheckForUpdate,
+    /// "Update now", and "Restart and update" once it is downloaded.
+    UpdateNow,
     OpenReleasePage,
     DismissUpdate,
     /// Show this subtitle file (loaded from disk).
