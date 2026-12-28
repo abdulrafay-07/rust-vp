@@ -239,7 +239,7 @@ impl App {
             subtitle_lookup: None,
             preview_texture: None,
             online: Online::Closed,
-            updates: updates::Updates::default(),
+            updates: updates::Updates::new(),
             key_input: String::new(),
             media_keys,
             instance: Some(primary.listen({
@@ -1090,6 +1090,7 @@ impl App {
                 return self.persist();
             }
             Action::CheckForUpdate => return self.updates.check_now(ctx),
+            Action::UpdateNow => return self.updates.update_now(ctx),
             Action::OpenReleasePage => return self.updates.open_page(),
             Action::DismissUpdate => return self.updates.dismiss(),
             Action::Extra(extra) => return self.apply_extra(extra),
@@ -1185,6 +1186,7 @@ impl App {
             | Action::ExitFullscreen
             | Action::ToggleUpdateCheck
             | Action::CheckForUpdate
+            | Action::UpdateNow
             | Action::OpenReleasePage
             | Action::DismissUpdate
             | Action::Extra(_)
@@ -1312,6 +1314,10 @@ impl App {
             self.persist();
         }
 
+        // Also a paused film, and the playlist, which is not kept: closing would lose the user's place.
+        let in_use = state.as_ref().is_some_and(|st| st.file.is_some()) || !self.playlist.is_empty();
+        self.updates.poll_download(&ctx, in_use);
+
         // Notice bar above the picture, so errors never cover the video.
         let startup_error = self.player.as_ref().err().map(ToString::to_string);
         if let Some(text) = startup_error.or_else(|| self.notice.clone()) {
@@ -1374,6 +1380,7 @@ impl App {
                                 pending.extend(controls::show_mini(ui, state.as_ref(), &mut self.controls));
                                 return;
                             }
+                            pending.extend(self.updates.row(ui));
                             let info = controls::PlaylistInfo {
                                 has_items: !self.playlist.is_empty(),
                                 shuffle: self.playlist.shuffle(),
